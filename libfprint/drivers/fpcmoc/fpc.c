@@ -585,9 +585,16 @@ fpc_template_delete_cb (FpiDeviceFpcMoc *self,
   fpi_device_delete_complete (device, error);
 }
 
+/*
+ * Prints created by libfprint use the "(y@ay)" format and always have the
+ * FPC_IDENTITY_TYPE_RESERVED identity type. Templates found on the device
+ * that were created by other software (e.g. Windows Hello) use a different
+ * identity type, which is stored as "(yu@ay)" so that they can be deleted.
+ */
 static gboolean
 parse_print_data (GVariant      *data,
                   guint8        *finger,
+                  guint32       *identity_type,
                   const guint8 **user_id,
                   gsize         *user_id_len)
 {
@@ -595,27 +602,37 @@ parse_print_data (GVariant      *data,
 
   g_return_val_if_fail (data, FALSE);
   g_return_val_if_fail (finger, FALSE);
+  g_return_val_if_fail (identity_type, FALSE);
   g_return_val_if_fail (user_id, FALSE);
   g_return_val_if_fail (user_id_len, FALSE);
 
   *user_id = NULL;
   *user_id_len = 0;
   *finger = FPC_SUBTYPE_NOINFORMATION;
+  *identity_type = FPC_IDENTITY_TYPE_RESERVED;
 
-  if (!g_variant_check_format_string (data, "(y@ay)", FALSE))
+  if (g_variant_check_format_string (data, "(y@ay)", FALSE))
+    g_variant_get (data,
+                   "(y@ay)",
+                   finger,
+                   &user_id_var);
+  else if (g_variant_check_format_string (data, "(yu@ay)", FALSE))
+    g_variant_get (data,
+                   "(yu@ay)",
+                   finger,
+                   identity_type,
+                   &user_id_var);
+  else
     return FALSE;
-
-  g_variant_get (data,
-                 "(y@ay)",
-                 finger,
-                 &user_id_var);
 
   *user_id = g_variant_get_fixed_array (user_id_var, user_id_len, 1);
 
   if (*user_id_len == 0 || *user_id_len > SECURITY_MAX_SID_SIZE)
     return FALSE;
 
-  if (*user_id_len <= 0 || *user_id[0] == '\0' || *user_id[0] == ' ')
+  /* Foreign identities are binary, only check libfprint user IDs */
+  if (*identity_type == FPC_IDENTITY_TYPE_RESERVED &&
+      (*user_id[0] == '\0' || *user_id[0] == ' '))
     return FALSE;
 
   if (*finger != FPC_SUBTYPE_RESERVED)
@@ -649,9 +666,15 @@ fpc_print_from_data (FpiDeviceFpcMoc *self, fpc_fid_data_t *fid_data)
                                    identity_size,
                                    1);
 
-  data = g_variant_new ("(y@ay)",
-                        fid_data->subfactor,
-                        uid);
+  if (fid_data->identity_type == FPC_IDENTITY_TYPE_RESERVED)
+    data = g_variant_new ("(y@ay)",
+                          fid_data->subfactor,
+                          uid);
+  else
+    data = g_variant_new ("(yu@ay)",
+                          fid_data->subfactor,
+                          fid_data->identity_type,
+                          uid);
 
   fpi_print_set_type (print, FPI_PRINT_RAW);
   fpi_print_set_device_stored (print, TRUE);
@@ -2013,6 +2036,7 @@ fpc_dev_template_delete (FpDevice *device)
   guint8 buf[sizeof (FPC_FID_DATA)] = {0};
   FpiByteWriter writer;
   guint8 finger = FPC_SUBTYPE_NOINFORMATION;
+  guint32 identity_type = FPC_IDENTITY_TYPE_RESERVED;
   const guint8 *user_id;
   gsize user_id_len = 0;
 
@@ -2022,7 +2046,7 @@ fpc_dev_template_delete (FpDevice *device)
 
   g_object_get (print, "fpi-data", &fpi_data, NULL);
 
-  if (!parse_print_data (fpi_data, &finger, &user_id, &user_id_len))
+  if (!parse_print_data (fpi_data, &finger, &identity_type, &user_id, &user_id_len))
     {
       fpi_device_delete_complete (device,
                                   fpi_device_error_new (FP_DEVICE_ERROR_DATA_INVALID));
@@ -2030,7 +2054,7 @@ fpc_dev_template_delete (FpDevice *device)
     }
 
   fpi_byte_writer_init_with_data (&writer, buf, sizeof (buf), FALSE);
-  fpi_byte_writer_put_uint32_le (&writer, FPC_IDENTITY_TYPE_RESERVED);
+  fpi_byte_writer_put_uint32_le (&writer, identity_type);
   fpi_byte_writer_put_uint32_le (&writer, 16);
   fpi_byte_writer_put_uint32_le (&writer, user_id_len);
   fpi_byte_writer_put_uint32_le (&writer, (guint32) finger);
