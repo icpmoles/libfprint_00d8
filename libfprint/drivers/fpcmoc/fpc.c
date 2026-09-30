@@ -585,6 +585,18 @@ fpc_template_delete_cb (FpiDeviceFpcMoc *self,
   fpi_device_delete_complete (device, error);
 }
 
+static void
+fpc_warn_foreign_match (gint32 status, guint32 identity_type)
+{
+  if (status != 0 || identity_type == FPC_IDENTITY_TYPE_RESERVED)
+    return;
+
+  fp_warn ("Finger matched a template not created by libfprint "
+           "(identity type 0x%x), e.g. from Windows Hello. "
+           "It will not match any libfprint print until it is deleted "
+           "from the device storage.", identity_type);
+}
+
 /*
  * Prints created by libfprint use the "(y@ay)" format and always have the
  * FPC_IDENTITY_TYPE_RESERVED identity type. Templates found on the device
@@ -1059,6 +1071,8 @@ fpc_enroll_check_duplicate_cb (FpiDeviceFpcMoc *self,
           return;
         }
 
+      fpc_warn_foreign_match (status, identity_type);
+
       if ((status == 0) && (subfactor == FPC_SUBTYPE_RESERVED) &&
           (identity_type == FPC_IDENTITY_TYPE_RESERVED) &&
           (identity_size <= SECURITY_MAX_SID_SIZE))
@@ -1427,6 +1441,8 @@ fpc_identify_cb (FpiDeviceFpcMoc *self,
                            fpi_device_error_new (FP_DEVICE_ERROR_DATA_INVALID));
       return;
     }
+
+  fpc_warn_foreign_match (status, identity_type);
 
   if ((status == 0) && (subfactor == FPC_SUBTYPE_RESERVED) &&
       (identity_type == FPC_IDENTITY_TYPE_RESERVED) &&
