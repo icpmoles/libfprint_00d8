@@ -1202,7 +1202,16 @@ list_get_user_recv (FpiSsm            *ssm,
                   }
               }
 
-              g_ptr_array_add (prints_array, print);
+              /* FpPrint is GInitiallyUnowned: fp_print_new() returns a
+               * floating reference. Sink it so the array's free-func owns
+               * it, like realtek/goodixmoc do in their list paths. Without
+               * the sink the array's g_object_unref and any consumer that
+               * sinks the print (PyGObject, fprintd) both claim the single
+               * floating ref and the print is freed while still in use
+               * (use-after-free observed via list_prints_sync on real
+               * hardware: garbage refcounts, assertion cascades, SIGSEGV
+               * in fp_print_serialize). */
+              g_ptr_array_add (prints_array, g_object_ref_sink (print));
             }
 
           validity_user_clear (&user);
