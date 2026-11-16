@@ -3395,14 +3395,22 @@ test_delete_states_exist (void)
   g_assert_cmpint (DELETE_GET_STORAGE_RECV, ==, 1);
   g_assert_cmpint (DELETE_LOOKUP_USER, ==, 2);
   g_assert_cmpint (DELETE_LOOKUP_USER_RECV, ==, 3);
-  g_assert_cmpint (DELETE_DEL_RECORD, ==, 4);
-  g_assert_cmpint (DELETE_DEL_RECORD_RECV, ==, 5);
-  g_assert_cmpint (DELETE_GET_OWNER, ==, 6);
-  g_assert_cmpint (DELETE_GET_OWNER_RECV, ==, 7);
-  g_assert_cmpint (DELETE_DEL_OWNER, ==, 8);
-  g_assert_cmpint (DELETE_DEL_OWNER_RECV, ==, 9);
-  g_assert_cmpint (DELETE_DONE, ==, 10);
-  g_assert_cmpint (DELETE_NUM_STATES, ==, 11);
+  g_assert_cmpint (DELETE_WRITE_ENABLE, ==, 4);
+  g_assert_cmpint (DELETE_WRITE_ENABLE_RECV, ==, 5);
+  g_assert_cmpint (DELETE_DEL_RECORD, ==, 6);
+  g_assert_cmpint (DELETE_DEL_RECORD_RECV, ==, 7);
+  g_assert_cmpint (DELETE_CLEANUPS, ==, 8);
+  g_assert_cmpint (DELETE_CLEANUPS_RECV, ==, 9);
+  g_assert_cmpint (DELETE_GET_OWNER, ==, 10);
+  g_assert_cmpint (DELETE_GET_OWNER_RECV, ==, 11);
+  g_assert_cmpint (DELETE_WRITE_ENABLE2, ==, 12);
+  g_assert_cmpint (DELETE_WRITE_ENABLE2_RECV, ==, 13);
+  g_assert_cmpint (DELETE_DEL_OWNER, ==, 14);
+  g_assert_cmpint (DELETE_DEL_OWNER_RECV, ==, 15);
+  g_assert_cmpint (DELETE_CLEANUPS2, ==, 16);
+  g_assert_cmpint (DELETE_CLEANUPS2_RECV, ==, 17);
+  g_assert_cmpint (DELETE_DONE, ==, 18);
+  g_assert_cmpint (DELETE_NUM_STATES, ==, 19);
 }
 
 /* ================================================================

@@ -231,12 +231,24 @@ typedef enum {
   DELETE_GET_STORAGE_RECV,
   DELETE_LOOKUP_USER,
   DELETE_LOOKUP_USER_RECV,
+  /* DB-write arming is required before each del_record mutation: bare
+   * cmd 0x48 is refused with status 0x04b6 (0xd51 fw 6.7 build 164), and
+   * Windows sends db_write_enable before every delete-class mutation
+   * (observed as the 3685-byte sealed transfer in USB captures). */
+  DELETE_WRITE_ENABLE,
+  DELETE_WRITE_ENABLE_RECV,
   DELETE_DEL_RECORD,
   DELETE_DEL_RECORD_RECV,
+  DELETE_CLEANUPS,
+  DELETE_CLEANUPS_RECV,
   DELETE_GET_OWNER,            /* re-read the deleted finger's user record */
   DELETE_GET_OWNER_RECV,
+  DELETE_WRITE_ENABLE2,        /* re-arm for the owner-record deletion */
+  DELETE_WRITE_ENABLE2_RECV,
   DELETE_DEL_OWNER,            /* delete that record if it is now empty */
   DELETE_DEL_OWNER_RECV,
+  DELETE_CLEANUPS2,
+  DELETE_CLEANUPS2_RECV,
   DELETE_DONE,
   DELETE_NUM_STATES,
 } ValidityDeleteState;

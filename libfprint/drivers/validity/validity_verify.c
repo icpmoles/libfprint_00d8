@@ -1473,7 +1473,7 @@ delete_lookup_user (FpiSsm            *ssm,
        * finger we simply could not read. */
       self->delete_reclaim = (self->delete_scan_ok &&
                               self->delete_total_fingers == 1);
-      fpi_ssm_jump_to_state (ssm, DELETE_DEL_RECORD);
+      fpi_ssm_jump_to_state (ssm, DELETE_WRITE_ENABLE);
       return;
     }
 
@@ -1563,6 +1563,52 @@ delete_del_record_recv (FpiSsm            *ssm,
   fp_info ("Deleted finger record: dbid=%u", self->delete_finger_dbid);
   self->delete_finger_deleted = TRUE;
 
+  /* Always run call_cleanups after the mutation; DELETE_CLEANUPS_RECV then
+   * decides whether to walk the owner-record path. */
+  fpi_ssm_next_state (ssm);
+}
+
+static void
+delete_write_enable (FpiSsm            *ssm,
+                     FpiDeviceValidity *self)
+{
+  gsize blob_len;
+  const guint8 *blob = validity_db_get_write_enable_blob (self, &blob_len);
+
+  vcsfw_tls_cmd_send (self, ssm, blob, blob_len, NULL);
+}
+
+static void
+delete_write_enable_recv (FpiSsm            *ssm,
+                          FpiDeviceValidity *self)
+{
+  if (self->cmd_response_status != VCSFW_STATUS_OK)
+    fp_warn ("db_write_enable failed: status=0x%04x",
+             self->cmd_response_status);
+  fpi_ssm_next_state (ssm);
+}
+
+static void
+delete_cleanups (FpiSsm            *ssm,
+                 FpiDeviceValidity *self)
+{
+  gsize cmd_len;
+  guint8 *cmd = validity_db_build_cmd_call_cleanups (&cmd_len);
+
+  vcsfw_tls_cmd_send (self, ssm, cmd, cmd_len, NULL);
+  g_free (cmd);
+}
+
+static void
+delete_cleanups_recv (FpiSsm            *ssm,
+                      FpiDeviceValidity *self)
+{
+  /* 0x0491 = "nothing to commit" is fine here */
+  if (self->cmd_response_status != VCSFW_STATUS_OK &&
+      self->cmd_response_status != 0x0491)
+    fp_warn ("call_cleanups failed: status=0x%04x",
+             self->cmd_response_status);
+
   /* del_record of a finger leaves its user record behind. Remove that too
    * if the print was its only finger -- except when this delete empties the
    * chip, where the partition erase in delete_ssm_done removes it anyway and
@@ -1615,7 +1661,7 @@ delete_get_owner_recv (FpiSsm            *ssm,
     }
 
   if (empty)
-    fpi_ssm_next_state (ssm);
+    fpi_ssm_jump_to_state (ssm, DELETE_WRITE_ENABLE2);
   else
     fpi_ssm_jump_to_state (ssm, DELETE_DONE);
 }
@@ -1645,7 +1691,7 @@ delete_del_owner_recv (FpiSsm            *ssm,
   else
     fp_info ("Deleted empty user record: dbid=%u", self->delete_owner_dbid);
 
-  fpi_ssm_next_state (ssm);
+  fpi_ssm_jump_to_state (ssm, DELETE_CLEANUPS2);
 }
 
 static void
@@ -1672,12 +1718,28 @@ delete_run_state (FpiSsm   *ssm,
       delete_lookup_user_recv (ssm, self);
       break;
 
+    case DELETE_WRITE_ENABLE:
+      delete_write_enable (ssm, self);
+      break;
+
+    case DELETE_WRITE_ENABLE_RECV:
+      delete_write_enable_recv (ssm, self);
+      break;
+
     case DELETE_DEL_RECORD:
       delete_del_record (ssm, self);
       break;
 
     case DELETE_DEL_RECORD_RECV:
       delete_del_record_recv (ssm, self);
+      break;
+
+    case DELETE_CLEANUPS:
+      delete_cleanups (ssm, self);
+      break;
+
+    case DELETE_CLEANUPS_RECV:
+      delete_cleanups_recv (ssm, self);
       break;
 
     case DELETE_GET_OWNER:
@@ -1688,12 +1750,34 @@ delete_run_state (FpiSsm   *ssm,
       delete_get_owner_recv (ssm, self);
       break;
 
+    case DELETE_WRITE_ENABLE2:
+      delete_write_enable (ssm, self);
+      break;
+
+    case DELETE_WRITE_ENABLE2_RECV:
+      delete_write_enable_recv (ssm, self);
+      break;
+
     case DELETE_DEL_OWNER:
       delete_del_owner (ssm, self);
       break;
 
     case DELETE_DEL_OWNER_RECV:
       delete_del_owner_recv (ssm, self);
+      break;
+
+    case DELETE_CLEANUPS2:
+      delete_cleanups (ssm, self);
+      break;
+
+    case DELETE_CLEANUPS2_RECV:
+      {
+        if (self->cmd_response_status != VCSFW_STATUS_OK &&
+            self->cmd_response_status != 0x0491)
+          fp_warn ("call_cleanups (2nd) failed: status=0x%04x",
+                   self->cmd_response_status);
+        fpi_ssm_jump_to_state (ssm, DELETE_DONE);
+      }
       break;
 
     case DELETE_DONE:
