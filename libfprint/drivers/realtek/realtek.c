@@ -107,10 +107,7 @@ fp_get_device_info_cb (FpiDeviceRealtek *self,
       return;
     }
 
-  if (fpi_device_get_driver_data (FP_DEVICE (self)) & RTK_DEV_LONG_RECORD)
-    self->template_len = TEMPLATE_LEN_LONG;
-  else
-    self->template_len = TEMPLATE_LEN_COMMON;
+  self->template_len = (fpi_device_get_driver_data (FP_DEVICE (self)) & RTK_DEV_LONG_RECORD) ? TEMPLATE_LEN_LONG : TEMPLATE_LEN_COMMON;
 
   fpi_ssm_next_state (self->task_ssm);
 }
