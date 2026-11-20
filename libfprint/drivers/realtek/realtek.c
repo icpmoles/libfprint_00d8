@@ -31,6 +31,7 @@ static const FpIdEntry id_table[] = {
   { .vid = 0x0bda,  .pid = 0x5816,  },
   { .vid = 0x2541,  .pid = 0xfa03,  },
   { .vid = 0x3274,  .pid = 0x9003,  },
+  { .vid = 0x047d,  .pid = 0x8228,  .driver_data = RTK_DEV_LONG_RECORD,  },
   { .vid = 0,  .pid = 0,  .driver_data = 0 },   /* terminating entry */
 };
 
@@ -106,7 +107,14 @@ fp_get_device_info_cb (FpiDeviceRealtek *self,
       return;
     }
 
-  self->template_len = TEMPLATE_LEN_COMMON;
+  if (fpi_device_get_driver_data (FP_DEVICE (self)) & RTK_DEV_LONG_RECORD)
+    {
+      self->template_len = TEMPLATE_LEN_LONG;
+    }
+  else
+    {
+      self->template_len = TEMPLATE_LEN_COMMON;
+    }
 
   fpi_ssm_next_state (self->task_ssm);
 }
@@ -1094,7 +1102,7 @@ fp_enroll_sm_run_state (FpiSsm *ssm, FpDevice *device)
       gchar *valid_uid = NULL;
       gint payload_len;
 
-      payload_len = UID_PAYLOAD_LEN_DEFAULT;
+      payload_len = (self->template_len == TEMPLATE_LEN_LONG) ? UID_PAYLOAD_LEN_LONG : UID_PAYLOAD_LEN_DEFAULT;
 
       fpi_device_get_enroll_data (device, &print);
       user_id = fpi_print_generate_user_id (print);
@@ -1103,6 +1111,16 @@ fp_enroll_sm_run_state (FpiSsm *ssm, FpDevice *device)
       payload = g_malloc0 (payload_len);
       memcpy (payload, user_id, user_id_len);
       valid_uid = (gchar *) payload;
+
+      if (payload_len == UID_PAYLOAD_LEN_LONG)
+        {
+          /* Testing suggests byte 32 must be zero, following 16 bytes can be anything (currently just random) */
+          for (gint i = 0; i < 16; i += 4)
+            {
+              guint32 r = g_random_int ();
+              memcpy ((guint8 *) payload + 33 + i, &r, sizeof(r));
+            }
+        }
 
       finger = SUB_FINGER_01;
       uid = g_variant_new_fixed_array (G_VARIANT_TYPE_BYTE,
