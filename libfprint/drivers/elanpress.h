@@ -79,6 +79,7 @@ G_DECLARE_FINAL_TYPE (FpiDeviceElanPress, fpi_device_elanpress, FPI,
 enum {
   ELANPRESS_0C3D,
   ELANPRESS_0C4B,
+  ELANPRESS_0C4D,
   ELANPRESS_0C63,
   ELANPRESS_0C6E,
 };
@@ -93,6 +94,14 @@ static const ElanpressDeviceConfig elanpress_devices[] = {
    * accepted (0.894 to 0.970) and 0/12 impostor touches (at most 0.758);
    * with 20, 2/4 genuine. */
   [ELANPRESS_0C4B] = { 0.85, 40, 3, 0.85 },
+  /* 150x52 like 0c6e (Lenovo IdeaPad 5 14ITL05, fw 0x0187). Full-search
+   * scores (FP_ELANPRESS_THRESHOLD=1.5) against one subject's 20-touch
+   * enrolment: 10 normal touches of the enrolled finger 0.844 to 0.974,
+   * the subject's other fingers at most 0.850 (left index, one in ten
+   * above 0.84), and 55 index and thumb touches of 11 other people at
+   * most 0.754. The lowest cutoff that rejects every non-enrolled finger
+   * is 0.86. */
+  [ELANPRESS_0C4D] = { 0.86, 20, 1, 0.95 },
   /* 80x80, two subjects on one pad: 0.76 admitted an unenrolled finger
    * there, 0.85 did not (see the merge request discussion). */
   [ELANPRESS_0C63] = { 0.85, 20, 3, 0.85 },
@@ -108,6 +117,7 @@ static const ElanpressDeviceConfig elanpress_devices[] = {
 static const FpIdEntry elanpress_id_table[] = {
   {.vid = ELANPRESS_VEND_ID, .pid = 0x0c3d, .driver_data = ELANPRESS_0C3D, },
   {.vid = ELANPRESS_VEND_ID, .pid = 0x0c4b, .driver_data = ELANPRESS_0C4B, },
+  {.vid = ELANPRESS_VEND_ID, .pid = 0x0c4d, .driver_data = ELANPRESS_0C4D, },
   {.vid = ELANPRESS_VEND_ID, .pid = 0x0c63, .driver_data = ELANPRESS_0C63, },
   {.vid = ELANPRESS_VEND_ID, .pid = 0x0c6e, .driver_data = ELANPRESS_0C6E, },
   {.vid = 0, .pid = 0, },
