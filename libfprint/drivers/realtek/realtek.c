@@ -108,13 +108,9 @@ fp_get_device_info_cb (FpiDeviceRealtek *self,
     }
 
   if (fpi_device_get_driver_data (FP_DEVICE (self)) & RTK_DEV_LONG_RECORD)
-    {
-      self->template_len = TEMPLATE_LEN_LONG;
-    }
+    self->template_len = TEMPLATE_LEN_LONG;
   else
-    {
-      self->template_len = TEMPLATE_LEN_COMMON;
-    }
+    self->template_len = TEMPLATE_LEN_COMMON;
 
   fpi_ssm_next_state (self->task_ssm);
 }
@@ -1118,7 +1114,7 @@ fp_enroll_sm_run_state (FpiSsm *ssm, FpDevice *device)
           for (gint i = 0; i < 16; i += 4)
             {
               guint32 r = g_random_int ();
-              memcpy ((guint8 *) payload + 33 + i, &r, sizeof(r));
+              memcpy ((guint8 *) payload + 33 + i, &r, sizeof (r));
             }
         }
 
