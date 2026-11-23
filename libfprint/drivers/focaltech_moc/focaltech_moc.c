@@ -1134,7 +1134,7 @@ focaltech_moc_get_enrolled_list_cb (FpiDeviceFocaltechMoc *self,
         {
           gsize response_len = sizeof (FpCmd) +
                                get_u16_from_u8_lh (fp_cmd->header.len.l,
-                                                  fp_cmd->header.len.h);
+                                                   fp_cmd->header.len.h);
 
           /* A553 returns a count followed by 32-byte records. These records
            * do not match the UIDs returned by enroll/identify, so they must
@@ -1157,9 +1157,9 @@ focaltech_moc_get_enrolled_list_cb (FpiDeviceFocaltechMoc *self,
               if (count > FOCALTECH_MOC_MAX_FINGERS || response_len != expected_len)
                 {
                   fpi_ssm_mark_failed (self->task_ssm,
-                                      fpi_device_error_new_msg (FP_DEVICE_ERROR_PROTO,
-                                                               "Invalid enrolled list: count %u, length %zu",
-                                                               count, response_len));
+                                       fpi_device_error_new_msg (FP_DEVICE_ERROR_PROTO,
+                                                                 "Invalid enrolled list: count %u, length %zu",
+                                                                 count, response_len));
                   return;
                 }
 
@@ -1175,7 +1175,9 @@ focaltech_moc_get_enrolled_list_cb (FpiDeviceFocaltechMoc *self,
                                                         sizeof (struct UidList) +
                                                         sizeof (uint8_t),
                                                         "get enrolled list"))
-            return;
+            {
+              return;
+            }
           for (size_t i = 0; i < FOCALTECH_MOC_MAX_FINGERS; i++)
             {
               if (uid_list->actived[i] != 0)
@@ -1782,7 +1784,7 @@ focaltech_delete_run_state (FpiSsm *ssm, FpDevice *device)
         if (user_id_len != sizeof (struct UserId))
           {
             fpi_ssm_mark_failed (self->task_ssm,
-                                fpi_device_error_new (FP_DEVICE_ERROR_DATA_INVALID));
+                                 fpi_device_error_new (FP_DEVICE_ERROR_DATA_INVALID));
             return;
           }
 
