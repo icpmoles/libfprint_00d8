@@ -215,6 +215,51 @@ focaltech_moc_require_response_len (FpiDeviceFocaltechMoc *self,
   return FALSE;
 }
 
+typedef struct
+{
+  GError *error;
+  guint   zlp_retries;
+} DrainData;
+
+static void fp_cmd_drain_cb (FpiUsbTransfer *transfer,
+                             FpDevice       *device,
+                             gpointer        userdata,
+                             GError         *error);
+
+static void
+fp_cmd_drain_submit (FpDevice *device, FpiSsm *ssm, DrainData *drain_data)
+{
+  FpiDeviceFocaltechMoc *self = FPI_DEVICE_FOCALTECH_MOC (device);
+  FpiUsbTransfer *drain = fpi_usb_transfer_new (device);
+
+  drain->ssm = ssm;
+  fpi_usb_transfer_fill_bulk (drain, self->bulk_in_ep, self->cmd_len_in);
+  fpi_usb_transfer_submit (drain, FOCALTECH_MOC_CMD_TIMEOUT, NULL,
+                           fp_cmd_drain_cb, drain_data);
+}
+
+static void
+fp_cmd_drain_cb (FpiUsbTransfer *transfer,
+                 FpDevice       *device,
+                 gpointer        userdata,
+                 GError         *error)
+{
+  DrainData *drain_data = userdata;
+
+  /* A zero-length packet is not the reply: read again, at most twice */
+  if (!error && transfer->actual_length == 0 && drain_data->zlp_retries < 2)
+    {
+      drain_data->zlp_retries++;
+      fp_cmd_drain_submit (device, transfer->ssm, drain_data);
+      return;
+    }
+
+  /* The reply (if any) is thrown away; fail with the original cancel error */
+  g_clear_error (&error);
+  fpi_ssm_mark_failed (transfer->ssm, g_steal_pointer (&drain_data->error));
+  g_free (drain_data);
+}
+
 static void
 fp_cmd_receive_cb (FpiUsbTransfer *transfer,
                    FpDevice       *device,
@@ -227,6 +272,18 @@ fp_cmd_receive_cb (FpiUsbTransfer *transfer,
 
   if (error)
     {
+      if (g_error_matches (error, G_IO_ERROR, G_IO_ERROR_CANCELLED))
+        {
+          /* The command was already sent, so the sensor will still
+           * answer it.  Read that answer now, or the next command would
+           * get it instead. */
+          DrainData *drain_data = g_new0 (DrainData, 1);
+
+          drain_data->error = g_steal_pointer (&error);
+          fp_cmd_drain_submit (device, transfer->ssm, drain_data);
+          return;
+        }
+
       fpi_ssm_mark_failed (transfer->ssm, g_steal_pointer (&error));
       return;
     }
