@@ -23,6 +23,25 @@
 #define FP_COMPONENT "focaltech_moc"
 
 #define FOCALTECH_QUIRK_SINGLE_SLOT 1
+
+/* a553 (FT9365): the list command (0xab) answers with a template count
+ * followed by that many 32-byte records, but the records are not the
+ * template ids returned by enroll (0xa9) and match (0xaa).  The
+ * enrolled-info table (0xaf) is not stored either: reads and writes answer
+ * 0x09.  So the list and the info table are not used and listing is not
+ * supported. */
+#define FOCALTECH_QUIRK_NO_LIST 2
+
+/* a553 (FT9365): the sensor does implement deleting a single template
+ * (0xa8), but it is disabled because of a firmware bug: deleting a template
+ * that is not the most recently enrolled one makes the templates enrolled
+ * after it stop matching, and a later capture (0xa6) can hang.  The sensor
+ * then stops responding and fails to enumerate, even across reboots and
+ * power off; only a complete power loss (draining the battery) recovered
+ * it.  Clearing the whole storage (0xac) is safe and repairs the templates,
+ * and fprintd does it before the first enrollment. */
+#define FOCALTECH_QUIRK_NO_DELETE 4
+
 #define FOCALTECH_MOC_STATIC_USER_ID "focaltech_moc_static_id"
 
 #include "drivers_api.h"
@@ -42,9 +61,16 @@ static const FpIdEntry id_table[] = {
   { .vid = 0x2808,  .pid = 0x077A,  },
   { .vid = 0x2808,  .pid = 0x079A,  },
   { .vid = 0x2808,  .pid = 0x5158,  },
+  { .vid = 0x2808,  .pid = 0xa553,  .driver_data = FOCALTECH_QUIRK_NO_LIST | FOCALTECH_QUIRK_NO_DELETE, },
   { .vid = 0x2808,  .pid = 0x6553,  .driver_data = FOCALTECH_QUIRK_SINGLE_SLOT, },
   { .vid = 0,  .pid = 0,  .driver_data = 0 },   /* terminating entry */
 };
+
+static gboolean
+focaltech_moc_has_no_list (FpDevice *device)
+{
+  return (fpi_device_get_driver_data (device) & FOCALTECH_QUIRK_NO_LIST) != 0;
+}
 
 typedef void (*SynCmdMsgCallback) (FpiDeviceFocaltechMoc *self,
                                    uint8_t               *buffer_in,
@@ -1504,6 +1530,14 @@ focaltech_enroll_run_state (FpiSsm *ssm, FpDevice *device)
     case MOC_ENROLL_GET_ENROLLED_INFO:
       {
         uint8_t data = 0x00;
+
+        /* No usable info table or list, see FOCALTECH_QUIRK_NO_LIST */
+        if (focaltech_moc_has_no_list (device))
+          {
+            fpi_ssm_jump_to_state (ssm, MOC_ENROLL_RELEASE_FINGER);
+            break;
+          }
+
         cmd_len = sizeof (uint8_t);
         resp_len = sizeof (struct EnrolledInfoItem) * FOCALTECH_MOC_MAX_FINGERS;
         cmd_buf = focaltech_moc_compose_cmd (0xaf, &data, cmd_len);
@@ -1589,6 +1623,13 @@ focaltech_enroll_run_state (FpiSsm *ssm, FpDevice *device)
       {
         g_autofree struct EnrolledInfoSetData *set_data = NULL;
         FpActionData *data = fpi_ssm_get_data (self->task_ssm);
+
+        /* No info table to update, see FOCALTECH_QUIRK_NO_LIST */
+        if (focaltech_moc_has_no_list (device))
+          {
+            fpi_ssm_next_state (ssm);
+            break;
+          }
 
         cmd_len = sizeof (struct EnrolledInfoSetData);
         resp_len = 0;
@@ -2024,8 +2065,17 @@ static void
 focaltech_moc_list (FpDevice *device)
 {
   FpiDeviceFocaltechMoc *self = FPI_DEVICE_FOCALTECH_MOC (device);
-  FpActionData *data = g_new0 (FpActionData, 1);
+  FpActionData *data;
 
+  /* STORAGE_LIST is not set, but the core only checks for STORAGE */
+  if (focaltech_moc_has_no_list (device))
+    {
+      fpi_device_list_complete (device, NULL,
+                                fpi_device_error_new (FP_DEVICE_ERROR_NOT_SUPPORTED));
+      return;
+    }
+
+  data = g_new0 (FpActionData, 1);
   data->enrolled_info = g_new0 (struct EnrolledInfo, 1);
   data->list_result = g_ptr_array_new_with_free_func (g_object_unref);
   self->task_ssm = fpi_ssm_new (device,
@@ -2047,6 +2097,12 @@ focaltech_moc_probe (FpDevice *device)
   guint64 quirk = fpi_device_get_driver_data (device);
 
   if (quirk == FOCALTECH_QUIRK_SINGLE_SLOT)
+    fpi_device_update_features (device, FP_DEVICE_FEATURE_STORAGE_DELETE, 0);
+
+  if (quirk & FOCALTECH_QUIRK_NO_LIST)
+    fpi_device_update_features (device, FP_DEVICE_FEATURE_STORAGE_LIST, 0);
+
+  if (quirk & FOCALTECH_QUIRK_NO_DELETE)
     fpi_device_update_features (device, FP_DEVICE_FEATURE_STORAGE_DELETE, 0);
 
   fpi_device_probe_complete (device, NULL, NULL, NULL);
