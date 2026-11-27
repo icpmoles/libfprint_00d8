@@ -822,10 +822,10 @@ focaltech_moc_identify_capture_cb (FpiDeviceFocaltechMoc *self,
         }
       else
         {
-          fpi_device_identify_report (FP_DEVICE (self), NULL, NULL, error);
+          fpi_device_identify_report (FP_DEVICE (self), NULL, NULL,
+                                      fpi_device_retry_new (FP_DEVICE_RETRY_GENERAL));
           fpi_device_identify_complete (FP_DEVICE (self), NULL);
-
-          fpi_ssm_mark_failed (self->task_ssm, fpi_device_retry_new (FP_DEVICE_RETRY_GENERAL));
+          fpi_ssm_mark_completed (self->task_ssm);
         }
     }
 }
