@@ -136,7 +136,10 @@ driver_sources = {
     ),
     'fpcmoc' : files('drivers/fpcmoc/fpc.c'),
     'realtek' : files('drivers/realtek/realtek.c'),
-    'focaltech_moc' : files('drivers/focaltech_moc/focaltech_moc.c'),
+    'focaltech_moc' : files(
+        'drivers/focaltech_moc/focaltech_moc.c',
+        'drivers/focaltech_moc/focaltech_moc_transport.c',
+    ),
     'mafpmoc' : files('drivers/mafpmoc/mafpmoc.c'),
     'secugen' : files('drivers/secugen.c'),
 }
