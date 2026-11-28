@@ -31,12 +31,11 @@
 
 G_DEFINE_TYPE (FpiDeviceValidity, fpi_device_validity, FP_TYPE_DEVICE)
 
+/* 138a:0090, 138a:0097 and 138a:009d have HAL data but are left out:
+ * 0097's 55E sensor (hardware 0x0071/0x000d, type 0x00db) has no capture
+ * support yet, and 0090 and 009d have not been tested with this driver. */
 static const FpIdEntry id_table[] = {
-  { .vid = 0x138A, .pid = 0x0090, .driver_data = VALIDITY_DEV_90 },
-  /* 138a:0097 is left out: its 55E sensor (hardware 0x0071/0x000d, type
-   * 0x00db) has HAL data but no capture support yet. */
   { .vid = 0x06CB, .pid = 0x009A, .driver_data = VALIDITY_DEV_9A },
-  { .vid = 0x138A, .pid = 0x009D, .driver_data = VALIDITY_DEV_9D },
   { .vid = 0x138A, .pid = 0x00AB, .driver_data = VALIDITY_DEV_AB },
   { .vid = 0x06CB, .pid = 0x00CB, .driver_data = VALIDITY_DEV_CB },
   { .vid = 0x06CB, .pid = 0x00B7, .driver_data = VALIDITY_DEV_B7 },
