@@ -1362,14 +1362,22 @@ validity_tls_build_client_finish (ValidityTlsState *tls, gsize *out_len)
   /* ---- Generate ephemeral ECDH key pair ---- */
   EVP_PKEY *params_key = NULL;
   EVP_PKEY_CTX *pctx = EVP_PKEY_CTX_new_from_name (NULL, "EC", NULL);
-
-  EVP_PKEY_keygen_init (pctx);
   OSSL_PARAM gen_params[] = {
     OSSL_PARAM_utf8_string (OSSL_PKEY_PARAM_GROUP_NAME, (char *) "prime256v1", 0),
     OSSL_PARAM_END,
   };
-  EVP_PKEY_CTX_set_params (pctx, gen_params);
-  EVP_PKEY_generate (pctx, &params_key);
+
+  if (!pctx ||
+      EVP_PKEY_keygen_init (pctx) != 1 ||
+      EVP_PKEY_CTX_set_params (pctx, gen_params) != 1 ||
+      EVP_PKEY_generate (pctx, &params_key) != 1)
+    {
+      fp_warn ("TLS: failed to generate the ephemeral ECDH key");
+      EVP_PKEY_CTX_free (pctx);
+      EVP_PKEY_free (params_key);
+      g_byte_array_free (output, TRUE);
+      return NULL;
+    }
   EVP_PKEY_CTX_free (pctx);
 
   if (tls->session_key)
@@ -1380,11 +1388,25 @@ validity_tls_build_client_finish (ValidityTlsState *tls, gsize *out_len)
   guint8 pre_master_secret[32];
   size_t pms_len = 0;
 
+  /* Every step must succeed, and the secret must be exactly 32 bytes: a
+   * failed derive leaves the buffer as uninitialised stack, and the keys
+   * derived from it would be garbage that the sensor rejects much later
+   * with a far less useful error. */
   EVP_PKEY_CTX *derive_ctx = EVP_PKEY_CTX_new (tls->session_key, NULL);
-  EVP_PKEY_derive_init (derive_ctx);
-  EVP_PKEY_derive_set_peer (derive_ctx, tls->ecdh_q);
-  EVP_PKEY_derive (derive_ctx, NULL, &pms_len);
-  EVP_PKEY_derive (derive_ctx, pre_master_secret, &pms_len);
+  if (!derive_ctx ||
+      EVP_PKEY_derive_init (derive_ctx) != 1 ||
+      EVP_PKEY_derive_set_peer (derive_ctx, tls->ecdh_q) != 1 ||
+      EVP_PKEY_derive (derive_ctx, NULL, &pms_len) != 1 ||
+      pms_len != sizeof (pre_master_secret) ||
+      EVP_PKEY_derive (derive_ctx, pre_master_secret, &pms_len) != 1 ||
+      pms_len != sizeof (pre_master_secret))
+    {
+      fp_warn ("TLS: ECDH key agreement with the sensor's key failed");
+      EVP_PKEY_CTX_free (derive_ctx);
+      OPENSSL_cleanse (pre_master_secret, sizeof (pre_master_secret));
+      g_byte_array_free (output, TRUE);
+      return NULL;
+    }
   EVP_PKEY_CTX_free (derive_ctx);
 
   /* ---- Derive master_secret and key_block ---- */
@@ -1555,11 +1577,30 @@ validity_tls_build_client_finish (ValidityTlsState *tls, gsize *out_len)
 
     /* ECDSA sign pre-hashed value */
     size_t sig_len = 0;
+    guint8 *signature = NULL;
     EVP_PKEY_CTX *raw_ctx = EVP_PKEY_CTX_new (tls->priv_key, NULL);
-    EVP_PKEY_sign_init (raw_ctx);
-    EVP_PKEY_sign (raw_ctx, NULL, &sig_len, hs_hash, 32);
-    guint8 *signature = g_malloc (sig_len);
-    EVP_PKEY_sign (raw_ctx, signature, &sig_len, hs_hash, 32);
+
+    if (!raw_ctx ||
+        EVP_PKEY_sign_init (raw_ctx) != 1 ||
+        EVP_PKEY_sign (raw_ctx, NULL, &sig_len, hs_hash, 32) != 1 ||
+        sig_len == 0)
+      {
+        fp_warn ("TLS: failed to sign CertificateVerify");
+        EVP_PKEY_CTX_free (raw_ctx);
+        g_byte_array_free (output, TRUE);
+        g_byte_array_free (hs_msgs, TRUE);
+        return NULL;
+      }
+    signature = g_malloc (sig_len);
+    if (EVP_PKEY_sign (raw_ctx, signature, &sig_len, hs_hash, 32) != 1)
+      {
+        fp_warn ("TLS: failed to sign CertificateVerify");
+        EVP_PKEY_CTX_free (raw_ctx);
+        g_free (signature);
+        g_byte_array_free (output, TRUE);
+        g_byte_array_free (hs_msgs, TRUE);
+        return NULL;
+      }
     EVP_PKEY_CTX_free (raw_ctx);
 
     /* Self-verify the CertVerify signature */
