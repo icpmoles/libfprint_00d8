@@ -432,6 +432,13 @@ enroll_status_report (FpiDeviceFocaltechMoc *self, int enroll_status_id,
     }
 }
 
+static GError *
+focaltech_moc_cancelled_error (void)
+{
+  return g_error_new_literal (G_IO_ERROR, G_IO_ERROR_CANCELLED,
+                              "Operation was cancelled");
+}
+
 static void
 task_ssm_done (FpiSsm *ssm, FpDevice *device, GError *error)
 {
@@ -528,8 +535,14 @@ task_ssm_init_done (FpiSsm *ssm, FpDevice *device, GError *error)
 {
   FpiDeviceFocaltechMoc *self = FPI_DEVICE_FOCALTECH_MOC (device);
 
+  if (error == NULL && fpi_device_action_is_cancelled (device))
+    error = focaltech_moc_cancelled_error ();
+
   if (error)
-    usb_claim_interface_probe (device, FALSE, NULL);
+    {
+      usb_claim_interface_probe (device, FALSE, NULL);
+      g_usb_device_close (fpi_device_get_usb_device (device), NULL);
+    }
 
   fpi_device_open_complete (FP_DEVICE (self), g_steal_pointer (&error));
 }
@@ -649,12 +662,14 @@ focaltech_moc_open (FpDevice *device)
 
   if (!g_usb_device_reset (fpi_device_get_usb_device (device), &error))
     {
+      g_usb_device_close (fpi_device_get_usb_device (device), NULL);
       fpi_device_open_complete (FP_DEVICE (self), g_steal_pointer (&error));
       return;
     }
 
   if (!usb_claim_interface_probe (device, TRUE, &error))
     {
+      g_usb_device_close (fpi_device_get_usb_device (device), NULL);
       fpi_device_open_complete (FP_DEVICE (self), g_steal_pointer (&error));
       return;
     }
