@@ -3270,6 +3270,247 @@ test_delete_find_finger_no_correlation (void)
   g_assert_false (leaves_empty);
 }
 
+/* ================================================================
+ * Prints listed from records the driver did not enroll
+ *
+ * Windows and python-validity store a binary SID as the record identity,
+ * and Windows uses finger subtypes with no FpFinger value (245 and up).
+ * The list path gives such prints "(qay)" fpi-data, the raw subtype and
+ * identity bytes, and verify, identify and delete then tie them to exactly
+ * that record and finger.
+ * ================================================================ */
+
+/* A binary SID, NUL bytes included */
+static const guint8 test_sid[] = { 1, 1, 0, 0, 0, 0, 0, 5, 18, 0, 0, 0 };
+
+static void
+make_sid_user_record (ValidityUser  *user,
+                      guint16        dbid,
+                      const guint8  *sid,
+                      gsize          sid_len,
+                      const guint16 *subtypes,
+                      guint16        n_fingers)
+{
+  make_user_record (user, dbid, NULL, subtypes, n_fingers);
+  user->identity_len = 8 + sid_len;
+  user->identity = g_malloc0 (user->identity_len);
+  user->identity[0] = 3;
+  user->identity[4] = sid_len;
+  memcpy (user->identity + 8, sid, sid_len);
+}
+
+/* A print as the list path builds it for finger @i of @user */
+static FpPrint *
+make_listed_print (FpDevice           *device,
+                   const ValidityUser *user,
+                   guint16             i)
+{
+  FpPrint *print = g_object_ref_sink (fp_print_new (device));
+  gint finger = validity_subtype_to_finger (user->fingers[i].subtype);
+  const guint8 *id = NULL;
+  gsize id_len = 0;
+
+  fpi_print_set_type (print, FPI_PRINT_RAW);
+  fpi_print_set_device_stored (print, TRUE);
+  if (finger >= 0)
+    fp_print_set_finger (print, (FpFinger) finger);
+  if (!validity_db_user_get_id (user, &id, &id_len))
+    {
+      id = NULL;
+      id_len = 0;
+    }
+  g_object_set (print, "fpi-data",
+                validity_listed_print_data (user->fingers[i].subtype,
+                                            id, id_len),
+                NULL);
+  return print;
+}
+
+/* The fpi-data form for each kind of record, and the identity and subtype
+ * read back from it */
+static void
+test_listed_print_data_forms (void)
+{
+  const guint8 bad_utf8[] = { 0xff, 0xfe, 0x41 };
+
+  g_autoptr(GVariant) native = g_variant_ref_sink (
+    validity_listed_print_data (7, (const guint8 *) "abc", 3));
+  g_autoptr(GVariant) windows_finger = g_variant_ref_sink (
+    validity_listed_print_data (245, (const guint8 *) "abc", 3));
+  g_autoptr(GVariant) sid = g_variant_ref_sink (
+    validity_listed_print_data (7, test_sid, sizeof (test_sid)));
+  g_autoptr(GVariant) not_utf8 = g_variant_ref_sink (
+    validity_listed_print_data (2, bad_utf8, sizeof (bad_utf8)));
+  g_autoptr(GVariant) no_id = g_variant_ref_sink (
+    validity_listed_print_data (7, NULL, 0));
+  g_autoptr(GVariant) bytes = NULL;
+  const guint8 *raw;
+  guint16 subtype;
+  gsize len;
+
+  /* A clean id string with a mappable finger keeps enroll's form */
+  g_assert_cmpstr (g_variant_get_type_string (native), ==, "s");
+  g_assert_cmpstr (g_variant_get_string (native, NULL), ==, "abc");
+
+  g_assert_cmpstr (g_variant_get_type_string (windows_finger), ==, "(qay)");
+  g_assert_cmpstr (g_variant_get_type_string (not_utf8), ==, "(qay)");
+  g_assert_cmpstr (g_variant_get_type_string (no_id), ==, "(qay)");
+
+  /* The SID's bytes are kept whole, NULs included */
+  g_assert_cmpstr (g_variant_get_type_string (sid), ==, "(qay)");
+  g_variant_get (sid, "(q@ay)", &subtype, &bytes);
+  raw = g_variant_get_fixed_array (bytes, &len, 1);
+  g_assert_cmpuint (subtype, ==, 7);
+  g_assert_cmpmem (raw, len, test_sid, sizeof (test_sid));
+}
+
+/* Every listed print serialises, round-trips, and reads back as the record's
+ * identity and subtype */
+static void
+test_listed_print_serialize (void)
+{
+  g_autoptr(FpDevice) device = g_object_new (FPI_TYPE_DEVICE_FAKE, NULL);
+  const guint16 subtypes[] = { 7, 245 };
+  ValidityUser users[3];
+
+  make_user_record (&users[0], 10, ID_RIGHT_INDEX, subtypes, 2);
+  make_sid_user_record (&users[1], 20, test_sid, sizeof (test_sid),
+                        subtypes, 2);
+  make_user_record (&users[2], 30, NULL, subtypes, 1);
+
+  for (guint u = 0; u < G_N_ELEMENTS (users); u++)
+    for (guint16 i = 0; i < users[u].finger_count; i++)
+      {
+        g_autoptr(FpPrint) print = make_listed_print (device, &users[u], i);
+        g_autoptr(FpPrint) back = NULL;
+        g_autoptr(GBytes) id = NULL;
+        g_autoptr(GError) error = NULL;
+        g_autofree guchar *data = NULL;
+        const guint8 *record_id;
+        gsize record_id_len, len = 0;
+        guint16 subtype;
+
+        g_assert_true (fp_print_serialize (print, &data, &len, &error));
+        g_assert_no_error (error);
+        back = fp_print_deserialize (data, len, &error);
+        g_assert_no_error (error);
+        g_assert_true (fp_print_equal (print, back));
+
+        id = validity_print_get_identity (back, &subtype);
+        if (!validity_db_user_get_id (&users[u], &record_id, &record_id_len))
+          {
+            /* A record without an identity: the print belongs to nothing */
+            g_assert_null (id);
+            continue;
+          }
+        g_assert_nonnull (id);
+        g_assert_cmpmem (g_bytes_get_data (id, NULL), g_bytes_get_size (id),
+                         record_id, record_id_len);
+        g_assert_cmpuint (subtype, ==, users[u].fingers[i].subtype);
+      }
+
+  for (guint u = 0; u < G_N_ELEMENTS (users); u++)
+    validity_user_clear (&users[u]);
+}
+
+/* Based on a test by torokgabor1982: a listed SID print matches only its own
+ * record, identity and finger */
+static void
+test_listed_print_match_strict (void)
+{
+  g_autoptr(FpDevice) device = g_object_new (FPI_TYPE_DEVICE_FAKE, NULL);
+  const guint16 subtypes[] = { 245, 246 };
+  g_autoptr(FpPrint) print = NULL;
+  ValidityUser user;
+  ValidityMatchResult match;
+
+  make_sid_user_record (&user, 9, test_sid, sizeof (test_sid), subtypes, 2);
+  print = make_listed_print (device, &user, 0);
+
+  make_match (&match, 9, FP_FINGER_UNKNOWN);
+  match.subtype = 245;
+  g_assert_true (validity_print_matches_record (print, &match, &user));
+
+  /* The record's other finger */
+  match.subtype = 246;
+  g_assert_false (validity_print_matches_record (print, &match, &user));
+
+  /* Another record */
+  match.subtype = 245;
+  match.user_dbid = 18;
+  g_assert_false (validity_print_matches_record (print, &match, &user));
+
+  /* Another identity */
+  match.user_dbid = 9;
+  user.identity[8] ^= 1;
+  g_assert_false (validity_print_matches_record (print, &match, &user));
+  user.identity[8] ^= 1;
+
+  /* A subtype the record does not hold */
+  user.fingers[0].subtype = 247;
+  g_assert_false (validity_print_matches_record (print, &match, &user));
+
+  validity_user_clear (&user);
+}
+
+/* Delete selects exactly the listed print's finger, by its stored subtype:
+ * a SID record holding an index finger (as python-validity enrolls) and a
+ * Windows-only subtype */
+static void
+test_delete_find_finger_listed (void)
+{
+  g_autoptr(FpDevice) device = g_object_new (FPI_TYPE_DEVICE_FAKE, NULL);
+  const guint8 other_sid[] = { 1, 1, 0, 0, 0, 0, 0, 5, 19, 0, 0, 0 };
+  const guint16 subtypes[] = { 7, 245 };
+  const guint16 only_245[] = { 245 };
+  g_autoptr(FpPrint) right_index = NULL;
+  g_autoptr(FpPrint) windows = NULL;
+  ValidityUser user;
+  guint16 finger_dbid = 0xffff;
+  gboolean leaves_empty = TRUE;
+
+  make_sid_user_record (&user, 20, test_sid, sizeof (test_sid), subtypes, 2);
+  right_index = make_listed_print (device, &user, 0);
+  windows = make_listed_print (device, &user, 1);
+
+  g_assert_true (validity_delete_find_finger (right_index, &user,
+                                              &finger_dbid, &leaves_empty));
+  g_assert_cmpuint (finger_dbid, ==, 21);
+  g_assert_false (leaves_empty);
+
+  g_assert_true (validity_delete_find_finger (windows, &user,
+                                              &finger_dbid, &leaves_empty));
+  g_assert_cmpuint (finger_dbid, ==, 22);
+  g_assert_false (leaves_empty);
+  validity_user_clear (&user);
+
+  /* The only finger left: deleting it empties the record */
+  make_sid_user_record (&user, 20, test_sid, sizeof (test_sid), only_245, 1);
+  g_assert_true (validity_delete_find_finger (windows, &user,
+                                              &finger_dbid, &leaves_empty));
+  g_assert_cmpuint (finger_dbid, ==, 21);
+  g_assert_true (leaves_empty);
+  validity_user_clear (&user);
+
+  /* Another SID's record with the same subtypes is never chosen */
+  finger_dbid = 0xffff;
+  leaves_empty = FALSE;
+  make_sid_user_record (&user, 30, other_sid, sizeof (other_sid),
+                        subtypes, 2);
+  g_assert_false (validity_delete_find_finger (windows, &user,
+                                               &finger_dbid, &leaves_empty));
+  validity_user_clear (&user);
+
+  /* The same SID's record without the subtype */
+  make_sid_user_record (&user, 20, test_sid, sizeof (test_sid), subtypes, 1);
+  g_assert_false (validity_delete_find_finger (windows, &user,
+                                               &finger_dbid, &leaves_empty));
+  validity_user_clear (&user);
+
+  g_assert_cmpuint (finger_dbid, ==, 0xffff);
+  g_assert_false (leaves_empty);
+}
+
 /* After the finger is deleted, its record is removed only if the fresh read
  * shows the same record, the print's identity and no fingers. */
 static void
@@ -7197,6 +7438,14 @@ main (int argc, char *argv[])
                    test_delete_find_finger_other_user);
   g_test_add_func ("/validity/delete/find_finger_no_correlation",
                    test_delete_find_finger_no_correlation);
+  g_test_add_func ("/validity/list/listed_print_data_forms",
+                   test_listed_print_data_forms);
+  g_test_add_func ("/validity/list/listed_print_serialize",
+                   test_listed_print_serialize);
+  g_test_add_func ("/validity/verify/listed_print_match_strict",
+                   test_listed_print_match_strict);
+  g_test_add_func ("/validity/delete/find_finger_listed",
+                   test_delete_find_finger_listed);
   g_test_add_func ("/validity/delete/owner_is_empty",
                    test_delete_owner_is_empty);
 

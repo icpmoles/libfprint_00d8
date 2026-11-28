@@ -459,6 +459,13 @@ void validity_list (FpDevice *device);
 void validity_delete (FpDevice *device);
 void validity_clear_storage (FpDevice *device);
 
+/* Print identity helpers (validity_verify.c) -- exposed for unit testing */
+GBytes *validity_print_get_identity (FpPrint *print,
+                                     guint16 *out_subtype);
+GVariant *validity_listed_print_data (guint16       subtype,
+                                      const guint8 *id,
+                                      gsize         id_len);
+
 /* Match correlation helpers (validity_verify.c) -- exposed for unit testing */
 gboolean validity_print_matches_record (FpPrint                   *print,
                                         const ValidityMatchResult *match,

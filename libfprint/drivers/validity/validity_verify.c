@@ -314,32 +314,140 @@ validity_parse_match_result (const guint8        *data,
   return TRUE;
 }
 
-/* TRUE if @user's identity is @print's fpi-data id string, compared by length
- * and bytes. Every enrollment creates its own user record under the id string
- * that enroll also stores as the print's fpi-data, so this is what ties a
- * print to its chip record. A print with no or an empty id string, or a
- * record without a readable identity, belongs to nothing. */
+/* The fpi-data of a print the list path builds from a record whose identity
+ * is not a clean string, or whose finger subtype has no FpFinger value: the
+ * record's raw subtype and its identity bytes. */
+#define VALIDITY_PRINT_DATA_RAW_TYPE "(qay)"
+
+/* Whether a record identity can be stored as the "s" fpi-data that enroll
+ * writes: non-empty, valid UTF-8 and free of NUL bytes. Windows and
+ * python-validity identities are binary SIDs and are not. */
 static gboolean
-print_owns_record (FpPrint            *print,
-                   const ValidityUser *user)
+identity_is_clean_string (const guint8 *id, gsize id_len)
+{
+  return id_len > 0 &&
+         memchr (id, 0, id_len) == NULL &&
+         g_utf8_validate ((const gchar *) id, id_len, NULL);
+}
+
+/**
+ * validity_print_get_identity:
+ * @print: an enrolled or listed print
+ * @out_subtype: (out): the finger subtype the print stands for, 0 if none
+ *
+ * The chip identity and finger subtype @print stands for. A print this
+ * driver enrolled carries its identity as an "s" fpi-data and its finger as
+ * the print's FpFinger. A print listed from a record that cannot be stored
+ * that way carries "(qay)": the record's raw subtype and identity bytes.
+ *
+ * Returns: (transfer full) (nullable): the identity bytes, or %NULL if
+ *   @print has no usable identity
+ */
+GBytes *
+validity_print_get_identity (FpPrint *print,
+                             guint16 *out_subtype)
 {
   g_autoptr(GVariant) data = NULL;
-  const gchar *print_id;
-  gsize print_id_len;
+
+  *out_subtype = 0;
+  g_object_get (print, "fpi-data", &data, NULL);
+  if (!data)
+    return NULL;
+
+  if (g_variant_is_of_type (data, G_VARIANT_TYPE_STRING))
+    {
+      gsize len;
+      const gchar *id = g_variant_get_string (data, &len);
+
+      if (len == 0)
+        return NULL;
+      *out_subtype = validity_finger_to_subtype (fp_print_get_finger (print));
+      return g_bytes_new (id, len);
+    }
+
+  if (g_variant_is_of_type (data,
+                            G_VARIANT_TYPE (VALIDITY_PRINT_DATA_RAW_TYPE)))
+    {
+      g_autoptr(GVariant) bytes = NULL;
+      const guint8 *id;
+      guint16 subtype;
+      gsize len;
+
+      g_variant_get (data, "(q@ay)", &subtype, &bytes);
+      id = g_variant_get_fixed_array (bytes, &len, 1);
+      if (len == 0)
+        return NULL;
+      *out_subtype = subtype;
+      return g_bytes_new (id, len);
+    }
+
+  return NULL;
+}
+
+/**
+ * validity_listed_print_data:
+ * @subtype: the record's finger subtype
+ * @id: (nullable): the record's identity bytes
+ * @id_len: length of @id
+ *
+ * The fpi-data the list path gives a print for one finger of a record. A
+ * clean string identity with a subtype that maps to an FpFinger keeps the
+ * "s" form enroll writes, so prints this driver enrolled stay equal to the
+ * copies fprintd stored. Anything else gets "(qay)" with the raw subtype
+ * and identity bytes, so the print still serialises, and can be matched
+ * and deleted as exactly that record's finger. A record with no readable
+ * identity gets "(qay)" with no bytes, which belongs to nothing.
+ *
+ * Returns: (transfer floating): the fpi-data
+ */
+GVariant *
+validity_listed_print_data (guint16       subtype,
+                            const guint8 *id,
+                            gsize         id_len)
+{
+  if (id && identity_is_clean_string (id, id_len) &&
+      validity_subtype_to_finger (subtype) >= 0)
+    {
+      g_autofree gchar *str = g_strndup ((const gchar *) id, id_len);
+
+      return g_variant_new_string (str);
+    }
+
+  return g_variant_new ("(q@ay)", subtype,
+                        g_variant_new_fixed_array (G_VARIANT_TYPE_BYTE,
+                                                   id ? id : (const guint8 *) "",
+                                                   id ? id_len : 0, 1));
+}
+
+/* TRUE if @user's identity is @print's identity (see
+ * validity_print_get_identity), compared by length and bytes. Every
+ * enrollment creates its own user record under the id string that enroll
+ * also stores as the print's fpi-data, so this is what ties a print to its
+ * chip record. A print with no or an empty identity, or a record without a
+ * readable identity, belongs to nothing. On success *@out_subtype is the
+ * finger subtype @print stands for (0 if none). */
+static gboolean
+print_owns_record (FpPrint            *print,
+                   const ValidityUser *user,
+                   guint16            *out_subtype)
+{
+  g_autoptr(GBytes) print_id = NULL;
   const guint8 *record_id;
   gsize record_id_len;
+  guint16 subtype;
 
-  g_object_get (print, "fpi-data", &data, NULL);
-  if (!data || !g_variant_is_of_type (data, G_VARIANT_TYPE_STRING))
+  print_id = validity_print_get_identity (print, &subtype);
+  if (!print_id)
     return FALSE;
 
-  print_id = g_variant_get_string (data, &print_id_len);
-  if (print_id_len == 0)
+  if (!validity_db_user_get_id (user, &record_id, &record_id_len) ||
+      record_id_len != g_bytes_get_size (print_id) ||
+      memcmp (record_id, g_bytes_get_data (print_id, NULL), record_id_len) != 0)
     return FALSE;
 
-  return validity_db_user_get_id (user, &record_id, &record_id_len) &&
-         record_id_len == print_id_len &&
-         memcmp (record_id, print_id, print_id_len) == 0;
+  if (out_subtype)
+    *out_subtype = subtype;
+  return TRUE;
 }
 
 /**
@@ -356,12 +464,14 @@ print_owns_record (FpPrint            *print,
  * string that enroll also stores as the print's fpi-data, so the match is
  * @print's only if all of these hold:
  *   - @user is the record the chip named (@match->user_dbid),
- *   - the record's identity equals @print's fpi-data id string,
- *   - the matched finger subtype is @print's finger, and the record holds
- *     a finger of that subtype.
- * Anything short of that, including a print with no id string, is not a
- * match. python-validity's VerifyStart makes the same check on the user
- * record (usr.dbid == usrid).
+ *   - the record's identity equals @print's identity,
+ *   - the matched finger subtype is the one @print stands for (its finger,
+ *     or for a "(qay)" print the stored subtype), and the record holds a
+ *     finger of that subtype.
+ * A record can hold several fingers under one identity, so the subtype is
+ * what ties the match to one of them. Anything short of that, including a
+ * print with no identity or subtype, is not a match. python-validity's
+ * VerifyStart makes the same check on the user record (usr.dbid == usrid).
  *
  * Returns: %TRUE if the chip's match is a match for @print
  */
@@ -371,6 +481,7 @@ validity_print_matches_record (FpPrint                   *print,
                                const ValidityUser        *user)
 {
   gboolean has_finger = FALSE;
+  guint16 subtype = 0;
 
   if (!print || !match || !match->matched || !user)
     return FALSE;
@@ -378,10 +489,10 @@ validity_print_matches_record (FpPrint                   *print,
   if (user->dbid != match->user_dbid)
     return FALSE;
 
-  if (!print_owns_record (print, user))
+  if (!print_owns_record (print, user, &subtype))
     return FALSE;
 
-  if (validity_finger_to_subtype (fp_print_get_finger (print)) != match->subtype)
+  if (subtype == 0 || subtype != match->subtype)
     return FALSE;
 
   for (guint16 i = 0; i < user->finger_count; i++)
@@ -1183,28 +1294,24 @@ list_get_user_recv (FpiSsm            *ssm,
               if (finger >= 0)
                 fp_print_set_finger (print, (FpFinger) finger);
 
-              /* Set fpi-data to the identity id string, matching what
-               * enroll stores (g_variant_new_string(user_id)), so the print
-               * serialises and fp_print_equal() can match it against a saved
-               * print. */
+              /* Every listed print gets fpi-data, or fp_print_serialize()
+               * crashes on it. A print this driver enrolled gets the id
+               * string enroll stored, so fp_print_equal() matches it against
+               * fprintd's copy; any other record gets its raw subtype and
+               * identity bytes (see validity_listed_print_data). */
               {
                 const guint8 *id_bytes = NULL;
                 gsize id_len = 0;
 
-                if (validity_db_user_get_id (&user, &id_bytes, &id_len))
+                if (!validity_db_user_get_id (&user, &id_bytes, &id_len))
                   {
-                    g_autofree gchar *id =
-                      g_strndup ((const gchar *) id_bytes, id_len);
-                    /* The id comes straight off the device. g_variant_new_string
-                     * aborts (g_critical) on non-UTF-8 input, so validate first;
-                     * a print with unset fpi-data simply won't match, which is the
-                     * right outcome for a garbage record. */
-                    if (g_utf8_validate (id, -1, NULL))
-                      g_object_set (print, "fpi-data",
-                                    g_variant_new_string (id), NULL);
-                    else
-                      fp_warn ("Skipping non-UTF-8 identity in stored print");
+                    id_bytes = NULL;
+                    id_len = 0;
                   }
+                g_object_set (print, "fpi-data",
+                              validity_listed_print_data (user.fingers[i].subtype,
+                                                          id_bytes, id_len),
+                              NULL);
               }
 
               /* FpPrint is GInitiallyUnowned: fp_print_new() returns a
@@ -1335,12 +1442,11 @@ validity_delete_find_finger (FpPrint            *print,
                              guint16            *out_finger_dbid,
                              gboolean           *out_leaves_empty)
 {
-  guint16 subtype;
+  guint16 subtype = 0;
 
-  if (!print || !user || !print_owns_record (print, user))
+  if (!print || !user || !print_owns_record (print, user, &subtype))
     return FALSE;
 
-  subtype = validity_finger_to_subtype (fp_print_get_finger (print));
   if (subtype == 0)
     return FALSE;
 
@@ -1381,7 +1487,7 @@ validity_delete_owner_is_empty (FpPrint            *print,
 
   return user->dbid == owner_dbid &&
          user->finger_count == 0 &&
-         print_owns_record (print, user);
+         print_owns_record (print, user, NULL);
 }
 
 
@@ -1427,10 +1533,11 @@ delete_get_storage_recv (FpiSsm            *ssm,
   /* Extract finger subtype from the print to delete */
   {
     FpPrint *print = NULL;
-    fpi_device_get_delete_data (dev, &print);
+    g_autoptr(GBytes) identity = NULL;
 
-    FpFinger finger = fp_print_get_finger (print);
-    self->delete_finger_subtype = validity_finger_to_subtype (finger);
+    fpi_device_get_delete_data (dev, &print);
+    identity = validity_print_get_identity (print,
+                                            &self->delete_finger_subtype);
   }
 
   self->list_user_idx = 0;
