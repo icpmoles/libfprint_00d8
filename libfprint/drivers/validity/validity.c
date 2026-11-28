@@ -1313,6 +1313,42 @@ open_done (FpiSsm            *ssm,
       return;
     }
 
+  /* Capture needs the sensor's type: without it every enroll, verify and
+   * identify stops at the first capture command. Report that at open
+   * instead of opening a device that cannot capture. Emulation has no
+   * TLS session and never identifies the sensor, so it is not affected. */
+  if (self->tls.secure_rx && !self->sensor.type_info)
+    {
+      GError *error;
+
+      if (self->sensor.device_info)
+        {
+          error = fpi_device_error_new_msg (FP_DEVICE_ERROR_NOT_SUPPORTED,
+                                            "Sensor %s (type 0x%04x) is not "
+                                            "supported by this driver",
+                                            self->sensor.device_info->name,
+                                            self->sensor.device_info->type);
+        }
+      else if (self->sensor.ident.hw_major || self->sensor.ident.hw_version)
+        {
+          error = fpi_device_error_new_msg (FP_DEVICE_ERROR_NOT_SUPPORTED,
+                                            "Sensor hardware major=0x%04x "
+                                            "version=0x%04x is not supported "
+                                            "by this driver",
+                                            self->sensor.ident.hw_major,
+                                            self->sensor.ident.hw_version);
+        }
+      else
+        {
+          error = fpi_device_error_new_msg (FP_DEVICE_ERROR_GENERAL,
+                                            "Could not identify the sensor "
+                                            "hardware");
+        }
+
+      fpi_ssm_mark_failed (ssm, error);
+      return;
+    }
+
   /* All init commands sent. Mark open complete. */
   fpi_ssm_mark_completed (ssm);
 }
