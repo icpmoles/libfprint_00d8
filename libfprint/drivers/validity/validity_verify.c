@@ -1530,14 +1530,17 @@ delete_get_storage_recv (FpiSsm            *ssm,
 
   self->delete_storage_dbid = self->list_storage.dbid;
 
-  /* Extract finger subtype from the print to delete */
+  /* The finger subtype the print stands for, for the not-found message;
+   * the lookup itself matches on identity and subtype per record. */
   {
     FpPrint *print = NULL;
-    g_autoptr(GBytes) identity = NULL;
+    GBytes *identity;
 
     fpi_device_get_delete_data (dev, &print);
     identity = validity_print_get_identity (print,
                                             &self->delete_finger_subtype);
+    if (identity)
+      g_bytes_unref (identity);
   }
 
   self->list_user_idx = 0;
