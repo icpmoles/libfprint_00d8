@@ -922,10 +922,11 @@ handle_ecdh_block (ValidityTlsState *tls,
     {
       /* Do NOT free ecdh_pubkey here: it is stored below and used for the
        * ECDH handshake. Freeing it (then storing the dangling pointer) is a
-       * use-after-free / double-free. The signature check is non-fatal to
-       * match python-validity, which also proceeds on some devices whose
-       * blobs do not verify against the shipped firmware public key.
-       * SECURITY: leaving this non-fatal means the sensor's ECDH key is not
+       * use-after-free / double-free.
+       * python-validity treats this failure as fatal (fwpub.verify raises
+       * InvalidSignature). It stays non-fatal here until testers confirm
+       * that no supported sensor's blob fails against its fw_pubkey data
+       * file. SECURITY: while it is non-fatal, the sensor's ECDH key is not
        * authenticated; see the driver notes on the fw_pubkey data files. */
       fp_warn ("TLS flash: ECDH blob signature verification failed "
                "(non-fatal, continuing)");
