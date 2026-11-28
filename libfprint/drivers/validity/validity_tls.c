@@ -781,9 +781,13 @@ handle_priv_block (ValidityTlsState *tls,
       return FALSE;
     }
 
+  const guint8 *x_le = decrypted;
+  const guint8 *y_le = decrypted + TLS_EC_COORD_SIZE;
   const guint8 *d_le = decrypted + 2 * TLS_EC_COORD_SIZE;
 
-  /* Use derive_private_key approach (ignoring x,y which may be zeros) */
+  /* The key is built from d alone, as python-validity does
+   * (derive_private_key): sensors paired by recent Windows drivers store
+   * x and y as zeros. */
   guint8 d_be[TLS_EC_COORD_SIZE];
   for (gsize i = 0; i < TLS_EC_COORD_SIZE; i++)
     d_be[i] = d_le[TLS_EC_COORD_SIZE - 1 - i];
@@ -792,16 +796,68 @@ handle_priv_block (ValidityTlsState *tls,
 
   /* Derive public key Q = d * G on P-256 */
   EC_GROUP *group = EC_GROUP_new_by_curve_name (NID_X9_62_prime256v1);
-  EC_POINT *pub_pt = EC_POINT_new (group);
-  EC_POINT_mul (group, pub_pt, d_bn, NULL, NULL, NULL);
-
+  EC_POINT *pub_pt = group ? EC_POINT_new (group) : NULL;
   guint8 pub_uncompressed[1 + 2 * TLS_EC_COORD_SIZE]; /* 0x04 || x || y */
-  size_t pt_len = EC_POINT_point2oct (group, pub_pt,
-                                      POINT_CONVERSION_UNCOMPRESSED,
-                                      pub_uncompressed,
-                                      sizeof (pub_uncompressed), NULL);
+  size_t pt_len = 0;
+
+  /* d = 0 gives the point at infinity, which encodes as a single byte, so
+   * the length check below also rejects it. */
+  if (d_bn && pub_pt &&
+      EC_POINT_mul (group, pub_pt, d_bn, NULL, NULL, NULL) == 1)
+    {
+      pt_len = EC_POINT_point2oct (group, pub_pt,
+                                   POINT_CONVERSION_UNCOMPRESSED,
+                                   pub_uncompressed,
+                                   sizeof (pub_uncompressed), NULL);
+    }
   EC_POINT_free (pub_pt);
   EC_GROUP_free (group);
+
+  /* When the sensor did store x and y, they must be the point derived from
+   * d. A mismatch means the decrypted block is not a key this sensor will
+   * accept; failing here gives a clear error instead of a fatal alert
+   * partway through the handshake. */
+  const gchar *key_problem = NULL;
+  gboolean have_stored_pub = FALSE;
+
+  for (gsize i = 0; i < 2 * TLS_EC_COORD_SIZE; i++)
+    have_stored_pub |= (x_le[i] != 0);
+
+  if (pt_len != sizeof (pub_uncompressed))
+    {
+      key_problem = "TLS flash: could not derive the public key from the "
+                    "stored private key";
+    }
+  else if (have_stored_pub)
+    {
+      gboolean match = TRUE;
+
+      for (gsize i = 0; i < TLS_EC_COORD_SIZE; i++)
+        {
+          match &= (x_le[TLS_EC_COORD_SIZE - 1 - i] == pub_uncompressed[1 + i]);
+          match &= (y_le[TLS_EC_COORD_SIZE - 1 - i] ==
+                    pub_uncompressed[1 + TLS_EC_COORD_SIZE + i]);
+        }
+      if (!match)
+        key_problem = "TLS flash: the stored public key does not match the "
+                      "stored private key";
+    }
+  else
+    {
+      fp_dbg ("TLS flash: no stored public key to check the private key "
+              "against");
+    }
+
+  if (key_problem)
+    {
+      BN_clear_free (d_bn);
+      OPENSSL_cleanse (decrypted, total_dec);
+      g_free (decrypted);
+      OPENSSL_cleanse (d_be, sizeof (d_be));
+      g_set_error_literal (error, FP_DEVICE_ERROR, FP_DEVICE_ERROR_PROTO,
+                           key_problem);
+      return FALSE;
+    }
 
   EVP_PKEY *pkey = NULL;
   OSSL_PARAM_BLD *bld = OSSL_PARAM_BLD_new ();
@@ -820,7 +876,7 @@ handle_priv_block (ValidityTlsState *tls,
   EVP_PKEY_CTX_free (pctx);
   OSSL_PARAM_free (params);
   OSSL_PARAM_BLD_free (bld);
-  BN_free (d_bn);
+  BN_clear_free (d_bn);
   OPENSSL_cleanse (decrypted, total_dec);
   g_free (decrypted);
   OPENSSL_cleanse (d_be, sizeof (d_be));

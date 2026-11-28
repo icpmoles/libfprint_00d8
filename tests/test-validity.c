@@ -4286,6 +4286,173 @@ test_flash_parse_needs_psk (void)
   validity_tls_free (&tls_no_psk);
 }
 
+/* Append a flash block: id(2LE) | size(2LE) | sha256(body) | body */
+static void
+append_flash_block (GByteArray *flash, guint16 id, const guint8 *body,
+                    gsize body_len)
+{
+  guint8 hdr[TLS_FLASH_BLOCK_HEADER_SIZE];
+  gsize hash_len = 32;
+  GChecksum *cs = g_checksum_new (G_CHECKSUM_SHA256);
+
+  FP_WRITE_UINT16_LE (hdr, id);
+  FP_WRITE_UINT16_LE (hdr + 2, body_len);
+  g_checksum_update (cs, body, body_len);
+  g_checksum_get_digest (cs, hdr + 4, &hash_len);
+  g_checksum_free (cs);
+  g_byte_array_append (flash, hdr, sizeof (hdr));
+  g_byte_array_append (flash, body, body_len);
+}
+
+/* Wrap x(32 LE) | y(32 LE) | d(32 LE) the way the sensor stores its
+ * private key, put it behind a cert block, and parse the image. The image
+ * has no ECDH block, so the parse always fails; the caller looks at the
+ * error and at whether the private key was loaded. */
+static GError *
+parse_priv_key_block (ValidityTlsState *tls, const guint8 *x_le,
+                      const guint8 *y_le, const guint8 *d_le)
+{
+  guint8 plain[3 * TLS_EC_COORD_SIZE + TLS_AES_BLOCK_SIZE];
+  guint8 iv[TLS_IV_SIZE];
+  guint8 ct[TLS_IV_SIZE + sizeof (plain)];
+  guint8 mac[TLS_HMAC_SIZE];
+  guint8 body[1 + sizeof (ct) + TLS_HMAC_SIZE];
+  guint8 cert_body[16];
+  guint8 end_marker[4] = { 0xFF, 0xFF, 0x00, 0x00 };
+  unsigned int mac_len = 0;
+  int out_len = 0, final_len = 0;
+  GError *error = NULL;
+
+  memcpy (plain, x_le, TLS_EC_COORD_SIZE);
+  memcpy (plain + TLS_EC_COORD_SIZE, y_le, TLS_EC_COORD_SIZE);
+  memcpy (plain + 2 * TLS_EC_COORD_SIZE, d_le, TLS_EC_COORD_SIZE);
+  /* Standard padding: one full block of 0x10 */
+  memset (plain + 3 * TLS_EC_COORD_SIZE, TLS_AES_BLOCK_SIZE,
+          TLS_AES_BLOCK_SIZE);
+
+  memset (iv, 0x11, sizeof (iv));
+  memcpy (ct, iv, sizeof (iv));
+  EVP_CIPHER_CTX *ctx = EVP_CIPHER_CTX_new ();
+  g_assert_cmpint (EVP_EncryptInit_ex (ctx, EVP_aes_256_cbc (), NULL,
+                                       tls->psk_encryption_key, iv), ==, 1);
+  EVP_CIPHER_CTX_set_padding (ctx, 0);
+  g_assert_cmpint (EVP_EncryptUpdate (ctx, ct + TLS_IV_SIZE, &out_len,
+                                      plain, sizeof (plain)), ==, 1);
+  g_assert_cmpint (EVP_EncryptFinal_ex (ctx, ct + TLS_IV_SIZE + out_len,
+                                        &final_len), ==, 1);
+  EVP_CIPHER_CTX_free (ctx);
+
+  HMAC (EVP_sha256 (), tls->psk_validation_key, TLS_AES_KEY_SIZE,
+        ct, sizeof (ct), mac, &mac_len);
+
+  body[0] = 0x02;
+  memcpy (body + 1, ct, sizeof (ct));
+  memcpy (body + 1 + sizeof (ct), mac, TLS_HMAC_SIZE);
+
+  memset (cert_body, 0xAA, sizeof (cert_body));
+  GByteArray *flash = g_byte_array_new ();
+  append_flash_block (flash, TLS_FLASH_BLOCK_CERT, cert_body,
+                      sizeof (cert_body));
+  append_flash_block (flash, TLS_FLASH_BLOCK_PRIVKEY, body, sizeof (body));
+  g_byte_array_append (flash, end_marker, sizeof (end_marker));
+
+  g_assert_false (validity_tls_parse_flash (tls, flash->data, flash->len,
+                                            &error));
+  g_byte_array_free (flash, TRUE);
+  g_assert_nonnull (error);
+  return error;
+}
+
+static void
+bn_to_le32 (const BIGNUM *bn, guint8 *out)
+{
+  guint8 be[TLS_EC_COORD_SIZE];
+
+  g_assert_cmpint (BN_bn2binpad (bn, be, sizeof (be)), ==, sizeof (be));
+  for (gsize i = 0; i < TLS_EC_COORD_SIZE; i++)
+    out[i] = be[TLS_EC_COORD_SIZE - 1 - i];
+}
+
+/* ================================================================
+ * The stored private key's public point is checked against Q = d*G
+ *
+ * The key is built from d alone. When the sensor also stored x and y,
+ * they must match the point derived from d; zeros (as recent Windows
+ * drivers store) skip the check.
+ * ================================================================ */
+static void
+test_flash_priv_key_public_point (void)
+{
+  EVP_PKEY *pkey = generate_p256_key ();
+  EVP_PKEY *other = generate_p256_key ();
+  BIGNUM *d = NULL, *x = NULL, *y = NULL, *ox = NULL, *oy = NULL;
+  guint8 d_le[TLS_EC_COORD_SIZE], x_le[TLS_EC_COORD_SIZE];
+  guint8 y_le[TLS_EC_COORD_SIZE], ox_le[TLS_EC_COORD_SIZE];
+  guint8 oy_le[TLS_EC_COORD_SIZE], zeros[TLS_EC_COORD_SIZE] = { 0 };
+  ValidityTlsState tls;
+  GError *error = NULL;
+
+  g_assert_cmpint (EVP_PKEY_get_bn_param (pkey, OSSL_PKEY_PARAM_PRIV_KEY, &d), ==, 1);
+  g_assert_cmpint (EVP_PKEY_get_bn_param (pkey, OSSL_PKEY_PARAM_EC_PUB_X, &x), ==, 1);
+  g_assert_cmpint (EVP_PKEY_get_bn_param (pkey, OSSL_PKEY_PARAM_EC_PUB_Y, &y), ==, 1);
+  g_assert_cmpint (EVP_PKEY_get_bn_param (other, OSSL_PKEY_PARAM_EC_PUB_X, &ox), ==, 1);
+  g_assert_cmpint (EVP_PKEY_get_bn_param (other, OSSL_PKEY_PARAM_EC_PUB_Y, &oy), ==, 1);
+  bn_to_le32 (d, d_le);
+  bn_to_le32 (x, x_le);
+  bn_to_le32 (y, y_le);
+  bn_to_le32 (ox, ox_le);
+  bn_to_le32 (oy, oy_le);
+
+  validity_tls_init (&tls);
+  tls.password = test_password;
+  tls.password_len = sizeof (test_password);
+  tls.gwk_sign = test_gwk_sign;
+  tls.gwk_sign_len = sizeof (test_gwk_sign);
+  validity_tls_derive_psk_from_identity (&tls, "Test Product", "SN0001");
+
+  /* Matching point: the key loads (the parse then stops at the missing
+   * ECDH block). */
+  error = parse_priv_key_block (&tls, x_le, y_le, d_le);
+  g_assert_nonnull (tls.priv_key);
+  g_assert_nonnull (strstr (error->message, "incomplete key data"));
+  g_clear_error (&error);
+  g_clear_pointer (&tls.priv_key, EVP_PKEY_free);
+
+  /* No stored point: the key loads without the check. */
+  error = parse_priv_key_block (&tls, zeros, zeros, d_le);
+  g_assert_nonnull (tls.priv_key);
+  g_assert_nonnull (strstr (error->message, "incomplete key data"));
+  g_clear_error (&error);
+  g_clear_pointer (&tls.priv_key, EVP_PKEY_free);
+
+  /* Another key's point: refused. */
+  error = parse_priv_key_block (&tls, ox_le, oy_le, d_le);
+  g_assert_null (tls.priv_key);
+  g_assert_nonnull (strstr (error->message, "does not match"));
+  g_clear_error (&error);
+
+  /* Right x, wrong y: refused. */
+  error = parse_priv_key_block (&tls, x_le, oy_le, d_le);
+  g_assert_null (tls.priv_key);
+  g_assert_nonnull (strstr (error->message, "does not match"));
+  g_clear_error (&error);
+
+  /* d = 0 has no public point: refused. */
+  error = parse_priv_key_block (&tls, zeros, zeros, zeros);
+  g_assert_null (tls.priv_key);
+  g_assert_nonnull (strstr (error->message, "could not derive"));
+  g_clear_error (&error);
+
+  BN_clear_free (d);
+  BN_free (x);
+  BN_free (y);
+  BN_free (ox);
+  BN_free (oy);
+  EVP_PKEY_free (pkey);
+  EVP_PKEY_free (other);
+  validity_tls_free (&tls);
+}
+
 /* ================================================================
  * READ_FLASH command format
  *
@@ -7085,6 +7252,8 @@ main (int argc, char *argv[])
   /* TLS regression tests */
   g_test_add_func ("/validity/tls/regression/flash-parse-needs-psk",
                    test_flash_parse_needs_psk);
+  g_test_add_func ("/validity/tls/regression/flash-priv-key-public-point",
+                   test_flash_priv_key_public_point);
   g_test_add_func ("/validity/tls/regression/flash-cmd-format",
                    test_flash_cmd_format);
   g_test_add_func ("/validity/tls/regression/flash-response-header",
