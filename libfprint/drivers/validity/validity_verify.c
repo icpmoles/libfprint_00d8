@@ -300,6 +300,11 @@ validity_parse_match_result (const guint8        *data,
           break;
 
         default:
+          /* python-validity reads only tags 1, 3 and 4. The sensor also
+           * sends tags 2 (4 bytes), 5 (32 bytes, verify only) and 6 (40
+           * bytes) as seen on 06cb:00b7, which are unidentified. Tag 6 is
+           * not what the post-match readback uses: that fetches the record
+           * with get_user, using the dbid from tag 1. */
           fp_dbg ("parse_match_result: ignoring unknown tag %u (len=%u)",
                   tag, entry_len);
           break;
