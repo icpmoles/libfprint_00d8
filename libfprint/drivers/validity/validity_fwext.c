@@ -76,10 +76,10 @@ validity_fwext_parse_fw_info (const guint8   *data,
 {
   memset (info, 0, sizeof (*info));
 
-  /* Status 0xB004 (bytes: 0xb0 0x04) means no firmware loaded.
-   * python-validity checks: rsp[0]==0xb0 and rsp[1]==4
-   * Our vcsfw_cmd_send reads status as uint16 LE from the first 2 bytes,
-   * so wire bytes {0xb0, 0x04} -> status = 0x04B0 in LE. */
+  /* Wire bytes {0xb0, 0x04} mean no firmware loaded (python-validity
+   * checks rsp[0] == 0xb0 and rsp[1] == 4). The status is read as a
+   * little-endian uint16, so they arrive here as VCSFW_STATUS_NO_FW,
+   * 0x04B0. */
   if (status == VCSFW_STATUS_NO_FW)
     {
       info->loaded = FALSE;

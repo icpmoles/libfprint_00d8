@@ -1023,15 +1023,21 @@ test_fw_info_parse_present (void)
 /* ================================================================
  * T3.2: test_fw_info_parse_absent
  *
- * Verify that status VCSFW_STATUS_NO_FW sets loaded=FALSE.
+ * Verify that status VCSFW_STATUS_NO_FW sets loaded=FALSE, and that the
+ * constant is what the sensor's no-firmware reply (wire bytes b0 04)
+ * reads as.
  * ================================================================ */
 static void
 test_fw_info_parse_absent (void)
 {
   ValidityFwInfo info;
+  const guint8 wire[] = { 0xb0, 0x04 };
+  guint16 status = 0;
 
-  gboolean ok = validity_fwext_parse_fw_info (NULL, 0,
-                                              VCSFW_STATUS_NO_FW, &info);
+  g_assert_true (validity_unpack (wire, sizeof (wire), "h", &status));
+  g_assert_cmphex (status, ==, VCSFW_STATUS_NO_FW);
+
+  gboolean ok = validity_fwext_parse_fw_info (NULL, 0, status, &info);
 
   g_assert_true (ok);
   g_assert_false (info.loaded);

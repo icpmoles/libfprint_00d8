@@ -282,7 +282,7 @@ fw_info_recv_cb (FpiUsbTransfer *transfer,
     }
 
   /* GET_FW_INFO response: first 2 bytes are status.
-   * 0x0000 = fwext loaded, 0xb004 = no fwext, others = error */
+   * 0x0000 = fwext loaded, VCSFW_STATUS_NO_FW = no fwext, others = error */
   if (transfer->actual_length >= 2)
     {
       guint16 status = 0;

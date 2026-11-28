@@ -58,7 +58,9 @@
 
 /* ---- VCSFW Response Status Codes ---- */
 #define VCSFW_STATUS_OK 0x0000
-#define VCSFW_STATUS_NO_FW 0xB004
+/* Status words are read little-endian from the first two response bytes,
+ * so a no-firmware reply (wire bytes b0 04) reads as 0x04B0. */
+#define VCSFW_STATUS_NO_FW 0x04B0
 
 /* ---- Callback types ---- */
 
