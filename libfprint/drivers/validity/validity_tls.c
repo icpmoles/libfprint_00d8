@@ -1751,7 +1751,7 @@ validity_tls_parse_server_finish (ValidityTlsState *tls,
                             sf_seed, sf_seed_len,
                             expected_vd, TLS_VERIFY_DATA_SIZE);
 
-          if (memcmp (received_vd, expected_vd, TLS_VERIFY_DATA_SIZE) != 0)
+          if (CRYPTO_memcmp (received_vd, expected_vd, TLS_VERIFY_DATA_SIZE) != 0)
             {
               g_free (decrypted);
               g_set_error (error, FP_DEVICE_ERROR, FP_DEVICE_ERROR_PROTO,
