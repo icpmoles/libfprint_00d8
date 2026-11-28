@@ -66,13 +66,8 @@ verify_interrupt_cb (FpiUsbTransfer *transfer,
 
   if (error)
     {
-      if (g_error_matches (error, G_IO_ERROR, G_IO_ERROR_CANCELLED))
-        {
-          fpi_ssm_mark_failed (ssm,
-                               fpi_device_error_new (FP_DEVICE_ERROR_REMOVED));
-          g_error_free (error);
-          return;
-        }
+      /* A cancelled wait is reported as the cancellation it is, not as a
+       * removed device. */
       fpi_ssm_mark_failed (ssm, error);
       return;
     }
