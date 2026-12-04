@@ -121,6 +121,10 @@ struct _FpiDeviceSynaptics
 
   gint                  enroll_stage;
   gboolean              finger_on_sensor;
+  gboolean              capture_seen;
+  guint                 touches_lost;
+  guint                 identify_restarts;
+  gboolean              identify_restarting;
   GPtrArray            *list_result;
 
 

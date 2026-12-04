@@ -67,6 +67,35 @@ static const FpIdEntry id_table[] = {
 };
 
 
+#define MAX_TOUCHES_LOST_BEFORE_RESTART 2
+#define MAX_IDENTIFY_RESTARTS 1
+
+static void synaptics_sensor_cmd (FpiDeviceSynaptics *self,
+                                  gint                seq_num,
+                                  guint8              msg_id,
+                                  const guint8      * payload,
+                                  gssize              payload_len,
+                                  SynCmdMsgCallback   callback);
+
+/* Returns TRUE if a cancellation was sent, its reply must be read next. */
+static gboolean
+identify_cancel_if_touches_lost (FpiDeviceSynaptics *self)
+{
+  if (fpi_device_get_current_action (FP_DEVICE (self)) != FPI_DEVICE_ACTION_IDENTIFY ||
+      self->capture_seen || self->identify_restarting)
+    return FALSE;
+
+  if (++self->touches_lost < MAX_TOUCHES_LOST_BEFORE_RESTART)
+    return FALSE;
+
+  fp_info ("Sensor lost %u touches without capturing, restarting identify",
+           self->touches_lost);
+  self->identify_restarting = TRUE;
+  synaptics_sensor_cmd (self, -1, BMKT_CMD_CANCEL_OP, NULL, 0, NULL);
+
+  return TRUE;
+}
+
 static void
 cmd_receive_cb (FpiUsbTransfer *transfer,
                 FpDevice       *device,
@@ -117,6 +146,8 @@ cmd_receive_cb (FpiUsbTransfer *transfer,
         }
       else
         {
+          gboolean finger_was_on = self->finger_on_sensor;
+
           self->finger_on_sensor = FALSE;
           fpi_device_report_finger_status_changes (device,
                                                    FP_FINGER_STATUS_NONE,
@@ -129,6 +160,14 @@ cmd_receive_cb (FpiUsbTransfer *transfer,
                                      g_steal_pointer (&self->delay_error));
               else
                 fpi_ssm_mark_completed (transfer->ssm);
+              return;
+            }
+
+          if (finger_was_on && identify_cancel_if_touches_lost (self))
+            {
+              /* Like cancel(): the reply is read directly, not announced
+               * by an interrupt. */
+              fpi_ssm_jump_to_state (transfer->ssm, SYNAPTICS_CMD_GET_RESP);
               return;
             }
         }
@@ -157,6 +196,14 @@ cmd_receive_cb (FpiUsbTransfer *transfer,
                                g_error_new_literal (G_IO_ERROR,
                                                     G_IO_ERROR_CANCELLED,
                                                     "Device reported cancellation of operation"));
+        }
+      else if (self->identify_restarting)
+        {
+          fp_dbg ("Cancellation failed, no operation was running");
+          fpi_ssm_mark_failed (transfer->ssm,
+                               g_error_new_literal (G_IO_ERROR,
+                                                    G_IO_ERROR_CANCELLED,
+                                                    "No operation to cancel"));
         }
       else
         {
@@ -563,6 +610,20 @@ identify_complete_after_finger_removal (FpiDeviceSynaptics *self, GError *error)
 }
 
 
+static void identify_msg_cb (FpiDeviceSynaptics *self,
+                             bmkt_response_t    *resp,
+                             GError             *error);
+
+static void
+identify_start_cmd (FpiDeviceSynaptics *self)
+{
+  self->capture_seen = FALSE;
+  self->touches_lost = 0;
+  self->action_starting = TRUE;
+  fpi_device_critical_enter (FP_DEVICE (self));
+  synaptics_sensor_cmd (self, 0, BMKT_CMD_ID_USER, NULL, 0, identify_msg_cb);
+}
+
 static void
 identify_msg_cb (FpiDeviceSynaptics *self,
                  bmkt_response_t    *resp,
@@ -574,6 +635,30 @@ identify_msg_cb (FpiDeviceSynaptics *self,
     {
       fpi_device_critical_leave (device);
       self->action_starting = FALSE;
+    }
+
+  if (self->identify_restarting &&
+      g_error_matches (error, G_IO_ERROR, G_IO_ERROR_CANCELLED))
+    {
+      self->identify_restarting = FALSE;
+      if (!fpi_device_action_is_cancelled (device))
+        {
+          g_clear_error (&error);
+
+          if (self->identify_restarts < MAX_IDENTIFY_RESTARTS)
+            {
+              self->identify_restarts++;
+              identify_start_cmd (self);
+            }
+          else
+            {
+              fp_info ("Sensor still loses the finger, asking for a new scan");
+              fpi_device_identify_report (device, NULL, NULL,
+                                          fpi_device_retry_new (FP_DEVICE_RETRY_GENERAL));
+              fpi_device_identify_complete (device, NULL);
+            }
+          return;
+        }
     }
 
   if (error)
@@ -601,6 +686,7 @@ identify_msg_cb (FpiDeviceSynaptics *self,
 
     case BMKT_RSP_CAPTURE_COMPLETE:
       fp_info ("Fingerprint image capture complete!");
+      self->capture_seen = TRUE;
       break;
 
     case BMKT_RSP_ID_FAIL:
@@ -684,9 +770,9 @@ identify (FpDevice *device)
 
   /* Do not send the enrolled IDs: the sensor reports the ID of the template
    * it matched, and that ID is then looked up in the gallery. */
-  self->action_starting = TRUE;
-  fpi_device_critical_enter (device);
-  synaptics_sensor_cmd (self, 0, BMKT_CMD_ID_USER, NULL, 0, identify_msg_cb);
+  self->identify_restarting = FALSE;
+  self->identify_restarts = 0;
+  identify_start_cmd (self);
 }
 
 static void
