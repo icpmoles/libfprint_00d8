@@ -134,6 +134,19 @@ d.identify(deserialized_prints, cancellable=cancellable, callback=identify_cance
 print("Waiting for device to reach wait-for-finger stage before cancelling...")
 while not (d.get_finger_status() & FPrint.FingerStatusFlags.NEEDED):
     ctx.iteration(True)
+# NEEDED is reported just before the interrupt URB is submitted. umockdev
+# only matches a submitted URB against the recording when it is reaped, so
+# a cancel that discards the URB before the first reap leaves the replay
+# stuck. Let the main loop run briefly, as a real user would, before
+# cancelling.
+waited = False
+def stop_waiting():
+    global waited
+    waited = True
+    return GLib.SOURCE_REMOVE
+GLib.timeout_add(100, stop_waiting)
+while not waited:
+    ctx.iteration(True)
 cancellable.cancel()
 
 while not identify_cancelled:
