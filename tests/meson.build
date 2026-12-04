@@ -62,6 +62,10 @@ drivers_tests = {
 	'realtek-storage-errors': {},
     'focaltech_moc': { 'timeout': 30 },
     'focaltech_moc-6553': {},
+    'focaltech_moc-aa7a': { 'timeout': 90 },
+    'focaltech_moc-aa7a-presence': {},
+    'focaltech_moc-aa7a-rearm': {},
+    'focaltech_moc-aa7a-reopen': {},
     'mafpmoc': {},
     'secugen': {},
 }

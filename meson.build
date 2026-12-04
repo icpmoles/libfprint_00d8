@@ -144,7 +144,7 @@ drivers_info = {
     'nb1010': {},
     'fpcmoc': {},
     'realtek': {},
-    'focaltech_moc': {},
+    'focaltech_moc': { 'helper': ['openssl'] },
     'mafpmoc': {},
     'secugen': {},
 

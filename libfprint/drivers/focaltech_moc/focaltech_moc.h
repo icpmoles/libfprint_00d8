@@ -18,6 +18,8 @@
 
 #pragma once
 
+#include "focaltech_moc_transport.h"
+
 #include "fpi-device.h"
 #include "fpi-ssm.h"
 #include <libusb.h>
@@ -39,14 +41,25 @@ typedef void (*FocaltechCmdMsgCallback) (FpiDeviceFocaltechMoc *self,
 
 struct _FpiDeviceFocaltechMoc
 {
-  FpDevice        parent;
-  FpiSsm         *task_ssm;
-  FpiSsm         *cmd_ssm;
-  FpiUsbTransfer *cmd_transfer;
-  gboolean        cmd_cancelable;
-  gsize           cmd_len_in;
-  int             num_frames;
-  int             delete_slot;
-  guint8          bulk_in_ep;
-  guint8          bulk_out_ep;
+  FpDevice               parent;
+  FpiSsm                *task_ssm;
+  FpiSsm                *cmd_ssm;
+  FpiUsbTransfer        *cmd_transfer;
+  gboolean               cmd_cancelable;
+  guint                  cmd_timeout;
+  gsize                  cmd_len_in;
+  int                    num_frames;
+  int                    delete_slot;
+  gboolean               identify_waited;
+  guint8                 bulk_in_ep;
+  guint8                 bulk_out_ep;
+  FocaltechMocTransport *transport;
+  FpiSsm                *session_ssm;
+  FpiSsm                *pending_task;
+  gboolean               session_dirty;
+  guint                  session_drain;
+  guint                  session_retries;
+  gboolean               session_incompatible;
+  gboolean               protocol_info_known;
+  GBytes                *protocol_info;
 };
