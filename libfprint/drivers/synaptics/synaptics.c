@@ -1143,6 +1143,21 @@ err_close:
   fpi_device_probe_complete (device, NULL, NULL, error);
 }
 
+static gboolean
+reset_stalled_sensor (FpiDeviceSynaptics *self,
+                      GError            **error)
+{
+  GUsbDevice *usb_dev = fpi_device_get_usb_device (FP_DEVICE (self));
+
+  fp_info ("Sensor endpoint stalled, resetting the USB device");
+  self->usb_reset_done = TRUE;
+
+  g_usb_device_release_interface (usb_dev, 0, 0, NULL);
+
+  return g_usb_device_reset (usb_dev, error) &&
+         g_usb_device_claim_interface (usb_dev, 0, 0, error);
+}
+
 static void
 fps_init_msg_cb (FpiDeviceSynaptics *self,
                  bmkt_response_t    *resp,
@@ -1150,6 +1165,17 @@ fps_init_msg_cb (FpiDeviceSynaptics *self,
 {
   if (error)
     {
+      if (g_error_matches (error, G_USB_DEVICE_ERROR, G_USB_DEVICE_ERROR_NOT_SUPPORTED) &&
+          !self->usb_reset_done)
+        {
+          g_clear_error (&error);
+          if (reset_stalled_sensor (self, &error))
+            {
+              synaptics_sensor_cmd (self, 0, BMKT_CMD_FPS_INIT, NULL, 0, fps_init_msg_cb);
+              return;
+            }
+        }
+
       if (g_error_matches (error, G_IO_ERROR, G_IO_ERROR_CANCELLED))
         g_clear_error (&error);
 
@@ -1215,6 +1241,7 @@ dev_init (FpDevice *device)
   G_DEBUG_HERE ();
 
   self->interrupt_cancellable = g_cancellable_new ();
+  self->usb_reset_done = FALSE;
 
   /* Claim usb interface */
   if (!g_usb_device_claim_interface (fpi_device_get_usb_device (device), 0, 0, &error))

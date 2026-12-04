@@ -121,6 +121,7 @@ struct _FpiDeviceSynaptics
 
   gint                  enroll_stage;
   gboolean              finger_on_sensor;
+  gboolean              usb_reset_done;
   GPtrArray            *list_result;
 
 
