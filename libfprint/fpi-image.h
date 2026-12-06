@@ -70,7 +70,10 @@ struct _FpImage
 
   GPtrArray *minutiae;
 
-  gboolean   detection_in_progress;
+  /* SIGFM keypoints, for drivers that match with SIGFM instead of NBIS */
+  struct SigfmImgInfo *sigfm_info;
+
+  gboolean             detection_in_progress;
 };
 
 gint fpi_std_sq_dev (const guint8 *buf,
@@ -82,3 +85,16 @@ gint fpi_mean_sq_diff_norm (const guint8 *buf1,
 FpImage *fpi_image_resize (FpImage *orig,
                            guint    w_factor,
                            guint    h_factor);
+
+void     fpi_image_normalize_data (guint8       *data,
+                                   gint          width,
+                                   gint          height,
+                                   FpiImageFlags flags);
+
+void     fpi_image_extract_sigfm (FpImage            *self,
+                                  GCancellable       *cancellable,
+                                  GAsyncReadyCallback callback,
+                                  gpointer            user_data);
+gboolean fpi_image_extract_sigfm_finish (FpImage      *self,
+                                         GAsyncResult *result,
+                                         GError      **error);

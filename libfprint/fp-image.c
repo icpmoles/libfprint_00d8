@@ -27,6 +27,10 @@
 #include <config.h>
 #include <nbis.h>
 
+#ifdef HAVE_SIGFM
+#include "sigfm/sigfm.h"
+#endif
+
 /**
  * SECTION: fp-image
  * @title: FpImage
@@ -64,6 +68,9 @@ fp_image_finalize (GObject *object)
   g_clear_pointer (&self->data, g_free);
   g_clear_pointer (&self->binarized, g_free);
   g_clear_pointer (&self->minutiae, g_ptr_array_unref);
+#ifdef HAVE_SIGFM
+  g_clear_pointer (&self->sigfm_info, sigfm_free_info);
+#endif
 
   G_OBJECT_CLASS (fp_image_parent_class)->finalize (object);
 }
@@ -222,55 +229,6 @@ fp_image_detect_minutiae_nbis_finish (FpImage *self,
 }
 
 static void
-vflip (guint8 *data, gint width, gint height)
-{
-  int data_len = width * height;
-  unsigned char rowbuf[width];
-  int i;
-
-  for (i = 0; i < height / 2; i++)
-    {
-      int offset = i * width;
-      int swap_offset = data_len - (width * (i + 1));
-
-      /* copy top row into buffer */
-      memcpy (rowbuf, data + offset, width);
-
-      /* copy lower row over upper row */
-      memcpy (data + offset, data + swap_offset, width);
-
-      /* copy buffer over lower row */
-      memcpy (data + swap_offset, rowbuf, width);
-    }
-}
-
-static void
-hflip (guint8 *data, gint width, gint height)
-{
-  unsigned char rowbuf[width];
-  int i, j;
-
-  for (i = 0; i < height; i++)
-    {
-      int offset = i * width;
-
-      memcpy (rowbuf, data + offset, width);
-      for (j = 0; j < width; j++)
-        data[offset + j] = rowbuf[width - j - 1];
-    }
-}
-
-static void
-invert_colors (guint8 *data, gint width, gint height)
-{
-  int data_len = width * height;
-  int i;
-
-  for (i = 0; i < data_len; i++)
-    data[i] = 0xff - data[i];
-}
-
-static void
 fp_image_detect_minutiae_nbis_thread_func (GTask        *task,
                                            gpointer      source_object,
                                            gpointer      task_data,
@@ -306,14 +264,7 @@ fp_image_detect_minutiae_nbis_thread_func (GTask        *task,
   ret_data->image_changed = image != self->data;
 
   /* Normalize the image first */
-  if (self->flags & FPI_IMAGE_H_FLIPPED)
-    hflip (image, self->width, self->height);
-
-  if (self->flags & FPI_IMAGE_V_FLIPPED)
-    vflip (image, self->width, self->height);
-
-  if (self->flags & FPI_IMAGE_COLORS_INVERTED)
-    invert_colors (image, self->width, self->height);
+  fpi_image_normalize_data (image, self->width, self->height, self->flags);
 
   lfsparms = g_memdup2 (&g_lfsparms_V2, sizeof (LFSPARMS));
   lfsparms->remove_perimeter_pts = minutiae_flags & FPI_IMAGE_PARTIAL ? TRUE : FALSE;

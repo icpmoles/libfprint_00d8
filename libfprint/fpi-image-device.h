@@ -73,6 +73,10 @@ typedef enum {
 /**
  * FpImageDeviceClass:
  * @bz3_threshold: Threshold to consider bozorth3 score a match, default: 40
+ * @sigfm_threshold: Match with SIGFM instead of NBIS, which suits small
+ *   sensors that yield too few minutiae, and consider a SIGFM score at or
+ *   above this value a match. The default 0 keeps NBIS. Requires the driver
+ *   to depend on the 'sigfm' helper in meson.build.
  * @img_width: Width of the image, only provide if constant
  * @img_height: Height of the image, only provide if constant
  * @img_open: Open the device and do basic initialization
@@ -105,6 +109,7 @@ struct _FpImageDeviceClass
   FpDeviceClass parent_class;
 
   gint          bz3_threshold;
+  gint          sigfm_threshold;
   gint          img_width;
   gint          img_height;
 

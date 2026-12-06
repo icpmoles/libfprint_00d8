@@ -20,6 +20,8 @@
 #define FP_COMPONENT "image_device"
 #include "fpi-log.h"
 
+#include <config.h>
+
 #include "fp-image-device-private.h"
 
 #define BOZORTH3_DEFAULT_THRESHOLD 40
@@ -125,8 +127,8 @@ fp_image_device_start_capture_action (FpDevice *device)
 
       fpi_device_get_enroll_data (device, &enroll_print);
       g_object_get (enroll_print, "fpi-type", &print_type, NULL);
-      if (print_type != FPI_PRINT_NBIS)
-        fpi_print_set_type (enroll_print, FPI_PRINT_NBIS);
+      if (print_type != priv->algorithm)
+        fpi_print_set_type (enroll_print, priv->algorithm);
     }
 
   priv->enroll_stage = 0;
@@ -196,6 +198,19 @@ fp_image_device_constructed (GObject *obj)
   priv->bz3_threshold = BOZORTH3_DEFAULT_THRESHOLD;
   if (cls->bz3_threshold > 0)
     priv->bz3_threshold = cls->bz3_threshold;
+
+  priv->algorithm = FPI_PRINT_NBIS;
+  if (cls->sigfm_threshold > 0)
+    {
+#ifdef HAVE_SIGFM
+      priv->algorithm = FPI_PRINT_SIGFM;
+      priv->sigfm_threshold = cls->sigfm_threshold;
+#else
+      /* meson enables SIGFM for every driver that lists the helper */
+      g_error ("Driver %s needs SIGFM, but libfprint was built without it",
+               FP_DEVICE_GET_CLASS (obj)->id);
+#endif
+    }
 
   G_OBJECT_CLASS (fp_image_device_parent_class)->constructed (obj);
 }
