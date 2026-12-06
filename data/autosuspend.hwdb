@@ -187,6 +187,7 @@ usb:v1C7Ap0603*
  ID_PERSIST=0
 
 # Supported by libfprint driver focaltech_moc
+usb:v2808pE579*
 usb:v2808p9E48*
 usb:v2808pD979*
 usb:v2808pA27A*
