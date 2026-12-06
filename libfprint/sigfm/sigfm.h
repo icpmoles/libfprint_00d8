@@ -63,7 +63,8 @@ unsigned char * sigfm_serialize_binary (SigfmImgInfo * info,
  *
  * @param bytes Byte array to deserialize from
  * @param len Length of the byte array
- * @return SigfmImgInfo* Deserialized info, or NULL if deserialization failed
+ * @return SigfmImgInfo* Deserialized info, or NULL if the blob is not a valid
+ *         little-endian "SGF1" record (see sigfm.cpp for the layout)
  */
 SigfmImgInfo * sigfm_deserialize_binary (const unsigned char * bytes,
                                          int                   len);
