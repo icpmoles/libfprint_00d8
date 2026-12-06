@@ -148,6 +148,7 @@ drivers_info = {
     'upeksonly': {},
     'upekts': {},
     'goodixmoc': {},
+    'goodixmilan': { 'helper': ['sigfm'], 'optional': not have_sigfm },
     'nb1010': {},
     'fpcmoc': {},
     'realtek': {},
