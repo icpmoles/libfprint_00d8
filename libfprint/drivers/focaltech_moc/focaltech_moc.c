@@ -23,6 +23,7 @@
 #define FP_COMPONENT "focaltech_moc"
 
 #define FOCALTECH_QUIRK_SINGLE_SLOT 1
+#define FOCALTECH_QUIRK_SHORT_UID_LIST 2
 #define FOCALTECH_MOC_STATIC_USER_ID "focaltech_moc_static_id"
 
 #include "drivers_api.h"
@@ -43,6 +44,7 @@ static const FpIdEntry id_table[] = {
   { .vid = 0x2808,  .pid = 0x079A,  },
   { .vid = 0x2808,  .pid = 0x5158,  },
   { .vid = 0x2808,  .pid = 0x6553,  .driver_data = FOCALTECH_QUIRK_SINGLE_SLOT, },
+  { .vid = 0x2808,  .pid = 0xa553,  .driver_data = FOCALTECH_QUIRK_SHORT_UID_LIST, },
   { .vid = 0,  .pid = 0,  .driver_data = 0 },   /* terminating entry */
 };
 
@@ -1102,6 +1104,7 @@ focaltech_moc_get_enrolled_list_cb (FpiDeviceFocaltechMoc *self,
 {
   FpCmd *fp_cmd = NULL;
   struct UidList *uid_list = NULL;
+  guint64 quirk = fpi_device_get_driver_data (FP_DEVICE (self));
 
   if (error)
     {
@@ -1129,12 +1132,52 @@ focaltech_moc_get_enrolled_list_cb (FpiDeviceFocaltechMoc *self,
 
       if (fp_cmd->code == 0x04)
         {
-          if (!focaltech_moc_require_response_len (self, length_in,
-                                                   sizeof (FpCmd) +
-                                                   sizeof (struct UidList) +
-                                                   sizeof (uint8_t),
-                                                   "get enrolled list"))
-            return;
+          gsize response_len = sizeof (FpCmd) +
+                               get_u16_from_u8_lh (fp_cmd->header.len.l,
+                                                   fp_cmd->header.len.h);
+
+          /* A553 returns a count followed by 32-byte records. These records
+           * do not match the UIDs returned by enroll/identify, so they must
+           * not be exposed as prints or used to match enrollment metadata.
+           * Validate the framing, excluding USB padding, before continuing.
+           */
+          if (quirk == FOCALTECH_QUIRK_SHORT_UID_LIST)
+            {
+              guint8 count;
+              gsize expected_len;
+
+              if (!focaltech_moc_require_response_len (self, MIN (length_in, response_len),
+                                                       sizeof (FpCmd) + 2 * sizeof (uint8_t),
+                                                       "get enrolled list"))
+                return;
+
+              count = fp_cmd->payload[0];
+              expected_len = sizeof (FpCmd) + 2 * sizeof (uint8_t) +
+                             count * sizeof (struct UserId);
+              if (count > FOCALTECH_MOC_MAX_FINGERS || response_len != expected_len)
+                {
+                  fpi_ssm_mark_failed (self->task_ssm,
+                                       fpi_device_error_new_msg (FP_DEVICE_ERROR_PROTO,
+                                                                 "Invalid enrolled list: count %u, length %zu",
+                                                                 count, response_len));
+                  return;
+                }
+
+              if (!focaltech_moc_require_response_len (self, length_in, expected_len,
+                                                       "get enrolled list"))
+                return;
+
+              fpi_ssm_next_state (self->task_ssm);
+              return;
+            }
+          else if (!focaltech_moc_require_response_len (self, MIN (length_in, response_len),
+                                                        sizeof (FpCmd) +
+                                                        sizeof (struct UidList) +
+                                                        sizeof (uint8_t),
+                                                        "get enrolled list"))
+            {
+              return;
+            }
           for (size_t i = 0; i < FOCALTECH_MOC_MAX_FINGERS; i++)
             {
               if (uid_list->actived[i] != 0)
@@ -1641,7 +1684,10 @@ focaltech_moc_delete_cb (FpiDeviceFocaltechMoc *self,
         }
 
       ssm_state = fpi_ssm_get_cur_state (self->task_ssm);
-      fpi_ssm_jump_to_state (self->task_ssm, ssm_state);
+      if (self->delete_slot == -1)
+        fpi_ssm_next_state (self->task_ssm);
+      else
+        fpi_ssm_jump_to_state (self->task_ssm, ssm_state);
     }
 }
 
@@ -1735,10 +1781,21 @@ focaltech_delete_run_state (FpiSsm *ssm, FpDevice *device)
         g_variant_get (data, "(@ay)", &user_id_var);
         user_id = g_variant_get_fixed_array (user_id_var, &user_id_len, 1);
 
+        if (user_id_len != sizeof (struct UserId))
+          {
+            fpi_ssm_mark_failed (self->task_ssm,
+                                 fpi_device_error_new (FP_DEVICE_ERROR_DATA_INVALID));
+            return;
+          }
+
         if (focaltech_moc_get_enrolled_info_item (self, (uint8_t *) user_id, &item, &index) == 0)
           self->delete_slot = index;
 
-        if (self->delete_slot != -1)
+        /* A553 may have a matching print but no 0xAF metadata. Delete by
+         * the print's UID even when no metadata slot could be found.
+         */
+        if (self->delete_slot != -1 ||
+            fpi_device_get_driver_data (device) == FOCALTECH_QUIRK_SHORT_UID_LIST)
           {
             cmd_len = sizeof (struct UserId);
             resp_len = 0;
@@ -1967,8 +2024,17 @@ static void
 focaltech_moc_list (FpDevice *device)
 {
   FpiDeviceFocaltechMoc *self = FPI_DEVICE_FOCALTECH_MOC (device);
-  FpActionData *data = g_new0 (FpActionData, 1);
+  FpActionData *data;
 
+  /* Also reject direct API calls, which may bypass the feature check. */
+  if (fpi_device_get_driver_data (device) == FOCALTECH_QUIRK_SHORT_UID_LIST)
+    {
+      fpi_device_list_complete (device, NULL,
+                                fpi_device_error_new (FP_DEVICE_ERROR_NOT_SUPPORTED));
+      return;
+    }
+
+  data = g_new0 (FpActionData, 1);
   data->enrolled_info = g_new0 (struct EnrolledInfo, 1);
   data->list_result = g_ptr_array_new_with_free_func (g_object_unref);
   self->task_ssm = fpi_ssm_new (device,
@@ -1991,6 +2057,12 @@ focaltech_moc_probe (FpDevice *device)
 
   if (quirk == FOCALTECH_QUIRK_SINGLE_SLOT)
     fpi_device_update_features (device, FP_DEVICE_FEATURE_STORAGE_DELETE, 0);
+
+  /* A553's 0xAB records cannot be matched to enrolled print UIDs. Exposing
+   * them as a storage list causes clients to discard valid local prints.
+   */
+  if (quirk == FOCALTECH_QUIRK_SHORT_UID_LIST)
+    fpi_device_update_features (device, FP_DEVICE_FEATURE_STORAGE_LIST, 0);
 
   fpi_device_probe_complete (device, NULL, NULL, NULL);
 }
