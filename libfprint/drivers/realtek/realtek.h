@@ -37,10 +37,14 @@
 #define FP_RTK_CMD_BULK_DATA_LEN 2
 
 #define TEMPLATE_LEN_COMMON 35
+#define TEMPLATE_LEN_LONG 52
 
 #define SUBFACTOR_OFFSET 2
 #define UID_OFFSET 3
 #define UID_PAYLOAD_LEN_DEFAULT 32
+#define UID_PAYLOAD_LEN_LONG 49
+
+#define RTK_DEV_LONG_RECORD (1 << 0)
 
 /* Command transfer timeout :ms*/
 #define CMD_TIMEOUT 1000
