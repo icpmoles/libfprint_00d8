@@ -755,6 +755,9 @@ fp_print_serialize (FpPrint *print,
  *
  * Deserialize a print definition from permanent storage.
  *
+ * If the data contains an unknown print type, %NULL is
+ * returned and @error is set to %G_IO_ERROR_INVALID_DATA.
+ *
  * Returns: (transfer full): A newly created #FpPrint on success
  */
 FpPrint *
@@ -888,6 +891,7 @@ fp_print_deserialize (const guchar *data,
       break;
 
     case FPI_PRINT_UNDEFINED:
+    default:
       {
         g_autofree char *type_str = g_enum_to_string (fpi_print_type_get_type (), type);
         g_warning ("Invalid print type: 0x%X (%s)", type, type_str);
