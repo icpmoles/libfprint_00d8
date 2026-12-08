@@ -20,6 +20,7 @@
 
 #include "fpi-print.h"
 #include "fpi-image.h"
+#include "fpi-sigfm.h"
 
 #include <nbis.h>
 

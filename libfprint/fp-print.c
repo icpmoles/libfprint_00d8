@@ -628,6 +628,21 @@ fp_print_equal (FpPrint *self, FpPrint *other)
 
       return TRUE;
 
+    case FPI_PRINT_SIGFM:
+      if (self->prints->len != other->prints->len)
+        return FALSE;
+
+      for (guint i = 0; i < self->prints->len; i++)
+        {
+          const FpiSigfmFrame *a = g_ptr_array_index (self->prints, i);
+          const FpiSigfmFrame *b = g_ptr_array_index (other->prints, i);
+
+          if (!fpi_sigfm_frame_equal (a, b))
+            return FALSE;
+        }
+
+      return TRUE;
+
     case FPI_PRINT_UNDEFINED:
       g_assert_not_reached ();
     }
@@ -714,6 +729,26 @@ fp_print_serialize (FpPrint *print,
         }
 
       g_variant_builder_close (&nested);
+      g_variant_builder_add (&builder, "v", g_variant_builder_end (&nested));
+    }
+  else if (print->type == FPI_PRINT_SIGFM)
+    {
+      GVariantBuilder nested = G_VARIANT_BUILDER_INIT (G_VARIANT_TYPE ("aay"));
+
+      for (guint i = 0; i < print->prints->len; i++)
+        {
+          const FpiSigfmFrame *frame = g_ptr_array_index (print->prints, i);
+          g_autoptr(GBytes) bytes = fpi_sigfm_frame_serialize (frame);
+          gsize blen = 0;
+          gconstpointer bdata = g_bytes_get_data (bytes, &blen);
+
+          g_variant_builder_add_value (&nested,
+                                       g_variant_new_fixed_array (G_VARIANT_TYPE_BYTE,
+                                                                  bdata,
+                                                                  blen,
+                                                                  sizeof (guint8)));
+        }
+
       g_variant_builder_add (&builder, "v", g_variant_builder_end (&nested));
     }
   else
@@ -871,6 +906,35 @@ fp_print_deserialize (const guchar *data,
             memcpy (xyt->thetacol, thetacol, sizeof (xcol[0]) * xlen);
 
             g_ptr_array_add (result->prints, g_steal_pointer (&xyt));
+          }
+      }
+      break;
+
+    case FPI_PRINT_SIGFM:
+      {
+        if (!g_variant_is_of_type (print_data, G_VARIANT_TYPE ("aay")))
+          goto invalid_format;
+
+        result = g_object_new (FP_TYPE_PRINT,
+                               "driver", driver,
+                               "device-id", device_id,
+                               "device-stored", device_stored,
+                               NULL);
+        g_object_ref_sink (result);
+        fpi_print_set_type (result, FPI_PRINT_SIGFM);
+
+        for (guint i = 0; i < g_variant_n_children (print_data); i++)
+          {
+            g_autoptr(GVariant) child = g_variant_get_child_value (print_data, i);
+            gsize flen = 0;
+            const guint8 *fdata = g_variant_get_fixed_array (child, &flen, sizeof (guint8));
+            FpiSigfmFrame *frame = fpi_sigfm_frame_deserialize (fdata, flen);
+            if (!frame)
+              {
+                g_clear_object (&result);
+                goto invalid_format;
+              }
+            g_ptr_array_add (result->prints, frame);
           }
       }
       break;

@@ -23,6 +23,7 @@ libfprint_private_sources = [
     'fpi-image.c',
     'fpi-log.c',
     'fpi-print.c',
+    'fpi-sigfm.c',
     'fpi-ssm.c',
     'fpi-usb-transfer.c',
 ] + spi_sources
@@ -48,6 +49,7 @@ libfprint_private_headers = [
     'fpi-log.h',
     'fpi-minutiae.h',
     'fpi-print.h',
+    'fpi-sigfm.h',
     'fpi-usb-transfer.h',
     'fpi-ssm.h',
 ] + spi_headers

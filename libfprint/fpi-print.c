@@ -46,11 +46,14 @@
 void
 fpi_print_add_print (FpPrint *print, FpPrint *add)
 {
-  g_return_if_fail (print->type == FPI_PRINT_NBIS);
-  g_return_if_fail (add->type == FPI_PRINT_NBIS);
+  g_return_if_fail (print->type == FPI_PRINT_NBIS || print->type == FPI_PRINT_SIGFM);
+  g_return_if_fail (add->type == print->type);
 
   g_assert (add->prints->len == 1);
-  g_ptr_array_add (print->prints, g_memdup2 (add->prints->pdata[0], sizeof (struct xyt_struct)));
+  if (print->type == FPI_PRINT_NBIS)
+    g_ptr_array_add (print->prints, g_memdup2 (add->prints->pdata[0], sizeof (struct xyt_struct)));
+  else
+    g_ptr_array_add (print->prints, fpi_sigfm_frame_copy (add->prints->pdata[0]));
 }
 
 /**
@@ -75,6 +78,11 @@ fpi_print_set_type (FpPrint     *print,
     {
       g_assert_null (print->prints);
       print->prints = g_ptr_array_new_with_free_func (g_free);
+    }
+  else if (print->type == FPI_PRINT_SIGFM)
+    {
+      g_assert_null (print->prints);
+      print->prints = g_ptr_array_new_with_free_func ((GDestroyNotify) fpi_sigfm_frame_free);
     }
   g_object_notify (G_OBJECT (print), "fpi-type");
 }
@@ -172,11 +180,7 @@ fpi_print_add_from_image (FpPrint *print,
                           FpImage *image,
                           GError **error)
 {
-  GPtrArray *minutiae;
-  struct fp_minutiae _minutiae;
-  struct xyt_struct *xyt;
-
-  if (print->type != FPI_PRINT_NBIS || !image)
+  if (!image || (print->type != FPI_PRINT_NBIS && print->type != FPI_PRINT_SIGFM))
     {
       g_set_error (error,
                    G_IO_ERROR,
@@ -184,6 +188,27 @@ fpi_print_add_from_image (FpPrint *print,
                    "Cannot add print data from image!");
       return FALSE;
     }
+
+  if (print->type == FPI_PRINT_SIGFM)
+    {
+      FpiSigfmFrame *frame = fpi_sigfm_extract (image->data, image->width, image->height);
+      if (!frame)
+        {
+          *error = fpi_device_retry_new_msg (FP_DEVICE_RETRY_GENERAL,
+                                             "Too few fingerprint features detected, please retry");
+          return FALSE;
+        }
+      g_ptr_array_add (print->prints, frame);
+
+      g_clear_object (&print->image);
+      print->image = g_object_ref (image);
+      g_object_notify (G_OBJECT (print), "image");
+      return TRUE;
+    }
+
+  GPtrArray *minutiae;
+  struct fp_minutiae _minutiae;
+  struct xyt_struct *xyt;
 
   minutiae = fp_image_get_minutiae (image);
   if (!minutiae || minutiae->len == 0)
@@ -266,6 +291,84 @@ fpi_print_bz3_match (FpPrint *print_template,
     }
 
   return FPI_MATCH_FAIL;
+}
+
+/**
+ * fpi_print_sigfm_match:
+ * @print_template: A #FpPrint containing one or more #FPI_PRINT_SIGFM frames
+ * @print: A newly scanned #FpPrint to test
+ * @sigfm_threshold: The minimum number of geometrically consistent inliers
+ * @error: Return location for error
+ *
+ * Match the newly scanned @print against @print_template using SIGFM.
+ *
+ * Returns: Whether the prints match, @error will be set if #FPI_MATCH_ERROR is returned
+ */
+FpiMatchResult
+fpi_print_sigfm_match (FpPrint *print_template,
+                       FpPrint *print,
+                       gint     sigfm_threshold,
+                       GError **error)
+{
+  if (print_template->type != FPI_PRINT_SIGFM || print->type != FPI_PRINT_SIGFM)
+    {
+      *error = fpi_device_error_new_msg (FP_DEVICE_ERROR_NOT_SUPPORTED,
+                                         "It is only possible to match SIGFM type print data");
+      return FPI_MATCH_ERROR;
+    }
+
+  if (print->prints->len != 1)
+    {
+      *error = fpi_device_error_new_msg (FP_DEVICE_ERROR_GENERAL,
+                                         "New print contains more than one print!");
+      return FPI_MATCH_ERROR;
+    }
+
+  const FpiSigfmFrame *probe = g_ptr_array_index (print->prints, 0);
+  for (guint i = 0; i < print_template->prints->len; i++)
+    {
+      const FpiSigfmFrame *enrolled = g_ptr_array_index (print_template->prints, i);
+      gint score = fpi_sigfm_match (probe, enrolled);
+      fp_dbg ("sigfm score %d/%d", score, sigfm_threshold);
+
+      if (score >= sigfm_threshold)
+        return FPI_MATCH_SUCCESS;
+    }
+
+  return FPI_MATCH_FAIL;
+}
+
+/**
+ * fpi_print_sigfm_is_duplicate:
+ * @print_template: A #FpPrint containing already-enrolled #FPI_PRINT_SIGFM frames
+ * @print: A newly scanned #FpPrint to check
+ * @duplicate_threshold: Minimum inliers score considered a duplicate placement
+ *
+ * Returns: %TRUE if @print matches any frame in @print_template at or above @duplicate_threshold
+ */
+gboolean
+fpi_print_sigfm_is_duplicate (FpPrint *print_template,
+                              FpPrint *print,
+                              gint     duplicate_threshold)
+{
+  if (!print_template || !print ||
+      print_template->type != FPI_PRINT_SIGFM ||
+      print->type != FPI_PRINT_SIGFM ||
+      print->prints->len != 1)
+    return FALSE;
+
+  const FpiSigfmFrame *probe = g_ptr_array_index (print->prints, 0);
+  for (guint i = 0; i < print_template->prints->len; i++)
+    {
+      const FpiSigfmFrame *enrolled = g_ptr_array_index (print_template->prints, i);
+      gint score = fpi_sigfm_match (probe, enrolled);
+      fp_dbg ("sigfm enroll duplicate check: score %d/%d", score, duplicate_threshold);
+
+      if (score >= duplicate_threshold)
+        return TRUE;
+    }
+
+  return FALSE;
 }
 
 /**
