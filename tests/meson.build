@@ -382,7 +382,11 @@ endforeach
 # Run udev rule generator with fatal warnings
 hwdb_envs = envs
 hwdb_envs.set('UDEV_HWDB', udev_hwdb.full_path())
-hwdb_envs.set('UDEV_HWDB_CHECK_CONTENTS', default_drivers_are_enabled ? '1' : '0')
+# The checked-in file is generated without the opt-in A921 driver.
+has_a921 = 'fpca921' in supported_drivers
+check_default_hwdb = default_drivers_are_enabled and not has_a921
+hwdb_envs.set('UDEV_HWDB_CHECK_CONTENTS', check_default_hwdb ? '1' : '0')
+hwdb_envs.set('UDEV_HWDB_CHECK_A921', has_a921 ? '1' : '0')
 hwdb_envs.set('G_MESSAGES_DEBUG', '')
 test('udev-hwdb',
      find_program('test-generated-hwdb.sh'),
@@ -469,6 +473,97 @@ if valgrind.found() and libfprint_sanitizers.length() == 0
             'FP_VIRTUAL_DEVICE_HOT_SECONDS=-1',
             'LIBFPRINT_TEST_WRAPPER=' + ' '.join(libfprint_wrapper),
         ])
+endif
+
+# Exercise the A921 transport with synthetic data and USB transfers.
+a921_sources_dir = '../libfprint/drivers/fpca921'
+a921_include_dir = include_directories(a921_sources_dir)
+a921_openssl = dependency('openssl', version: '>= 3.0', required: false)
+a921_parser_tests = {
+    'frame': ['frame'],
+    'capture': ['capture', 'frame'],
+    'stream': ['stream', 'frame'],
+    'usb': ['usb', 'frame'],
+}
+if a921_openssl.found()
+    a921_parser_tests += { 'tls': ['tls', 'stream', 'usb', 'frame'] }
+endif
+foreach name, modules : a921_parser_tests
+    sources = ['test-fpca921-' + name + '.c']
+    foreach module : modules
+        sources += [a921_sources_dir / ('fpca921-' + module + '.c')]
+    endforeach
+    dependencies = []
+    if name == 'tls'
+        dependencies += [a921_openssl]
+    endif
+    a921_test = executable(
+        'test-fpca921-' + name,
+        sources,
+        dependencies: dependencies,
+        include_directories: a921_include_dir,
+        c_args: common_cflags + ['-UNDEBUG'],
+        install: false,
+    )
+    test('fpca921-' + name, a921_test, suite: ['unit-tests'])
+endforeach
+
+a921_wrap_submit = '-Wl,--wrap=fpi_usb_transfer_submit'
+if cc.has_link_argument(a921_wrap_submit)
+    a921_io_test = executable(
+        'test-fpca921-io',
+        sources: [
+            'test-fpca921-io.c',
+            '../libfprint/drivers/fpca921/fpca921-io.c',
+            '../libfprint/drivers/fpca921/fpca921-usb.c',
+            '../libfprint/drivers/fpca921/fpca921-frame.c',
+        ],
+        dependencies: libfprint_private_dep,
+        c_args: common_cflags,
+        link_args: a921_wrap_submit,
+        link_whole: test_utils,
+        install: false,
+    )
+    test('fpca921-io', a921_io_test, suite: ['unit-tests'], timeout: 15)
+endif
+
+if cc.has_link_argument(a921_wrap_submit) and a921_openssl.found()
+    a921_link_test = executable(
+        'test-fpca921-link',
+        sources: [
+            'test-fpca921-link.c',
+            '../libfprint/drivers/fpca921/fpca921-link.c',
+            '../libfprint/drivers/fpca921/fpca921-session.c',
+            '../libfprint/drivers/fpca921/fpca921-key.c',
+            '../libfprint/drivers/fpca921/fpca921-acquire.c',
+            '../libfprint/drivers/fpca921/fpca921-capture.c',
+            '../libfprint/drivers/fpca921/fpca921-io.c',
+            '../libfprint/drivers/fpca921/fpca921-usb.c',
+            '../libfprint/drivers/fpca921/fpca921-frame.c',
+            '../libfprint/drivers/fpca921/fpca921-stream.c',
+            '../libfprint/drivers/fpca921/fpca921-tls.c',
+        ],
+        dependencies: [libfprint_private_dep, a921_openssl],
+        c_args: common_cflags,
+        link_args: a921_wrap_submit,
+        link_whole: test_utils,
+        install: false,
+    )
+    test('fpca921-link', a921_link_test, suite: ['unit-tests'], timeout: 15)
+endif
+
+if a921_openssl.found()
+    a921_key_test = executable(
+        'test-fpca921-key',
+        sources: [
+            'test-fpca921-key.c',
+            '../libfprint/drivers/fpca921/fpca921-key.c',
+        ],
+        dependencies: [libfprint_private_dep, a921_openssl],
+        c_args: common_cflags,
+        install: false,
+    )
+    test('fpca921-key', a921_key_test, suite: ['unit-tests'])
 endif
 
 sigfm_test = executable(

@@ -412,6 +412,7 @@ fpi_usb_transfer_new
 fpi_usb_transfer_ref
 fpi_usb_transfer_unref
 fpi_usb_transfer_set_short_error
+fpi_usb_transfer_set_sensitive
 fpi_usb_transfer_fill_bulk
 fpi_usb_transfer_fill_bulk_full
 fpi_usb_transfer_fill_control

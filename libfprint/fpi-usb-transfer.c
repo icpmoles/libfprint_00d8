@@ -33,7 +33,7 @@
  * directly in most cases.
  *
  * Setting %G_MESSAGES_DEBUG and %FP_DEBUG_TRANSFER will result in the message
- * content to be dumped.
+ * content to be dumped unless its buffer is marked sensitive.
  */
 
 
@@ -67,6 +67,13 @@ log_transfer (FpiUsbTransfer *transfer, gboolean submit, GError *error)
                    transfer,
                    transfer->length,
                    transfer->endpoint);
+        }
+
+      if (transfer->sensitive)
+        {
+          if (submit)
+            g_debug ("Transfer %p payload redacted", transfer);
+          return;
         }
 
       if (submit != is_incoming)
@@ -560,4 +567,22 @@ fpi_usb_transfer_set_short_error (FpiUsbTransfer *transfer,
   g_return_if_fail (transfer);
 
   transfer->short_is_error = short_is_error;
+}
+
+/**
+ * fpi_usb_transfer_set_sensitive:
+ * @transfer: The filled transfer with an owned buffer.
+ * @free_buffer: Function that clears and frees the buffer.
+ *
+ * Do not print the buffer in debug logs. Use @free_buffer to dispose
+ * of the buffer when the transfer's last reference is released.
+ */
+void
+fpi_usb_transfer_set_sensitive (FpiUsbTransfer *transfer, GDestroyNotify free_buffer)
+{
+  g_return_if_fail (transfer && transfer->buffer && transfer->free_buffer);
+  g_return_if_fail (free_buffer);
+
+  transfer->sensitive = TRUE;
+  transfer->free_buffer = free_buffer;
 }

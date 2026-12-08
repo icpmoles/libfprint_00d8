@@ -244,11 +244,12 @@ print_driver (const FpDeviceClass *cls)
 
       key = g_strdup_printf ("%04x:%04x", entry->vid, entry->pid);
 
-      if (g_hash_table_lookup (printed, key) != NULL)
+      const char *driver = g_hash_table_lookup (printed, key);
+      if (driver)
         {
-          if (cls == &allowlist)
-            g_warning ("%s implemented by driver %s",
-                       key, (const char *) g_hash_table_lookup (printed, key));
+          /* Keep the fallback entry for builds without the opt-in A921 driver. */
+          if (cls == &allowlist && !g_str_equal (driver, "fpca921"))
+            g_warning ("%s implemented by driver %s", key, driver);
           g_free (key);
           continue;
         }
