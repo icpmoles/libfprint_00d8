@@ -130,6 +130,7 @@ driver_sources = {
         'drivers/synaptics/synaptics.c',
         'drivers/synaptics/bmkt_message.c',
     ),
+    'goodixmilan' : files('drivers/goodixmilan/goodixmilan.c'),
     'goodixmoc' : files(
         'drivers/goodixmoc/goodix.c',
         'drivers/goodixmoc/goodix_proto.c',
@@ -147,6 +148,7 @@ helper_sources = {
     'aes3k': files('drivers/aes3k.c'),
     'openssl': files(),
     'pixman': files(),
+    'sigfm': files(),
     'udev': files(),
     'virtual': files('drivers/virtual-device-listener.c'),
 }
@@ -241,13 +243,19 @@ libnbis = static_library('nbis',
     ]),
     install: false)
 
+private_link_with = [libnbis]
+if 'sigfm' in driver_helpers
+    subdir('sigfm')
+    private_link_with += libsigfm
+endif
+
 libfprint_private = static_library('fprint-private',
     sources: [
         fpi_enums,
         libfprint_private_sources,
     ],
     dependencies: deps,
-    link_with: libnbis,
+    link_with: private_link_with,
     install: false)
 
 libfprint_drivers = static_library('fprint-drivers',

@@ -111,6 +111,13 @@ gobject_introspection = dependency('gobject-introspection-1.0', required: get_op
 # SPI
 have_spi = host_machine.system() == 'linux'
 
+# SIGFM matching (OpenCV) is only needed by drivers that use the 'sigfm'
+# helper. Such drivers can be marked optional on have_sigfm, so that they drop
+# out of the default set when SIGFM is unavailable.
+opencv_dep = dependency('opencv4', version: '>= 4.4', required: get_option('sigfm'),
+                        include_type: 'system')
+have_sigfm = opencv_dep.found()
+
 # Drivers
 drivers = get_option('drivers').split(',')
 
@@ -141,6 +148,7 @@ drivers_info = {
     'upeksonly': {},
     'upekts': {},
     'goodixmoc': {},
+    'goodixmilan': { 'helper': ['sigfm'], 'optional': not have_sigfm },
     'nb1010': {},
     'fpcmoc': {},
     'realtek': {},
@@ -254,6 +262,12 @@ foreach i : driver_helpers
         libfprint_conf.set10('HAVE_UDEV', true)
 
         optional_deps += gudev_dep
+    elif i == 'sigfm'
+        if not have_sigfm
+            error('SIGFM (OpenCV >= 4.4, -Dsigfm) is required for @0@ and possibly others'.format(driver))
+        endif
+
+        libfprint_conf.set10('HAVE_SIGFM', true)
     endif
 endforeach
 

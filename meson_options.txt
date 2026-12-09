@@ -2,6 +2,10 @@ option('drivers',
        description: 'Drivers to integrate, "default" selects the default set, "all" selects all drivers',
        type: 'string',
        value: 'default')
+option('sigfm',
+       description: 'SIGFM matching with OpenCV, needed by some drivers',
+       type: 'feature',
+       value: 'auto')
 option('introspection',
        description: 'Build GObject Introspection repository',
        type: 'boolean',

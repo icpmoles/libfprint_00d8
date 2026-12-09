@@ -24,6 +24,12 @@
 #include "fpi-compat.h"
 #include "fpi-log.h"
 
+#include <config.h>
+
+#ifdef HAVE_SIGFM
+#include "sigfm/sigfm.h"
+#endif
+
 /**
  * SECTION: fp-print
  * @title: FpPrint
@@ -628,6 +634,29 @@ fp_print_equal (FpPrint *self, FpPrint *other)
 
       return TRUE;
 
+    case FPI_PRINT_SIGFM:
+#ifdef HAVE_SIGFM
+      if (self->prints->len != other->prints->len)
+        return FALSE;
+
+      for (guint i = 0; i < self->prints->len; i++)
+        {
+          g_autofree guchar *a = NULL;
+          g_autofree guchar *b = NULL;
+          int a_len, b_len;
+
+          a = sigfm_serialize_binary (g_ptr_array_index (self->prints, i), &a_len);
+          b = sigfm_serialize_binary (g_ptr_array_index (other->prints, i), &b_len);
+
+          if (!a || !b || a_len != b_len || memcmp (a, b, a_len) != 0)
+            return FALSE;
+        }
+
+      return TRUE;
+#else
+      return FALSE;
+#endif
+
     case FPI_PRINT_UNDEFINED:
       g_assert_not_reached ();
     }
@@ -716,6 +745,38 @@ fp_print_serialize (FpPrint *print,
       g_variant_builder_close (&nested);
       g_variant_builder_add (&builder, "v", g_variant_builder_end (&nested));
     }
+#ifdef HAVE_SIGFM
+  else if (print->type == FPI_PRINT_SIGFM)
+    {
+      GVariantBuilder nested = G_VARIANT_BUILDER_INIT (G_VARIANT_TYPE ("(aay)"));
+      guint i;
+
+      g_variant_builder_open (&nested, G_VARIANT_TYPE ("aay"));
+      for (i = 0; i < print->prints->len; i++)
+        {
+          guchar *blob;
+          int blob_len;
+
+          blob = sigfm_serialize_binary (g_ptr_array_index (print->prints, i), &blob_len);
+          if (!blob)
+            {
+              g_variant_builder_clear (&nested);
+              g_variant_builder_clear (&builder);
+              g_set_error (error, G_IO_ERROR, G_IO_ERROR_FAILED,
+                           "Could not serialize SIGFM print data");
+              return FALSE;
+            }
+
+          g_variant_builder_add_value (&nested,
+                                       g_variant_new_from_data (G_VARIANT_TYPE_BYTESTRING,
+                                                                blob, blob_len, TRUE,
+                                                                free, blob));
+        }
+
+      g_variant_builder_close (&nested);
+      g_variant_builder_add (&builder, "v", g_variant_builder_end (&nested));
+    }
+#endif
   else
     {
       g_variant_builder_add (&builder, "v", g_variant_new_variant (print->data));
@@ -874,6 +935,52 @@ fp_print_deserialize (const guchar *data,
           }
       }
       break;
+
+#ifdef HAVE_SIGFM
+    case FPI_PRINT_SIGFM:
+      {
+        g_autoptr(GVariant) prints = NULL;
+        guint i;
+
+        if (!g_variant_is_of_type (print_data, G_VARIANT_TYPE ("(aay)")))
+          goto invalid_format;
+
+        prints = g_variant_get_child_value (print_data, 0);
+        if (g_variant_n_children (prints) == 0)
+          goto invalid_format;
+
+        result = g_object_new (FP_TYPE_PRINT,
+                               "driver", driver,
+                               "device-id", device_id,
+                               "device-stored", device_stored,
+                               NULL);
+        g_object_ref_sink (result);
+        fpi_print_set_type (result, FPI_PRINT_SIGFM);
+        for (i = 0; i < g_variant_n_children (prints); i++)
+          {
+            g_autoptr(GVariant) blob = g_variant_get_child_value (prints, i);
+            const guchar *blob_data;
+            SigfmImgInfo *info;
+            gsize len;
+
+            blob_data = g_variant_get_fixed_array (blob, &len, sizeof (guchar));
+            if (len > G_MAXINT)
+              goto invalid_format;
+
+            info = sigfm_deserialize_binary (blob_data, len);
+            if (!info)
+              goto invalid_format;
+
+            g_ptr_array_add (result->prints, info);
+          }
+      }
+      break;
+
+#else
+    case FPI_PRINT_SIGFM:
+      g_warning ("SIGFM print data, but libfprint was built without SIGFM support");
+      goto invalid_format;
+#endif
 
     case FPI_PRINT_RAW:
       {
