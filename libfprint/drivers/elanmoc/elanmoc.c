@@ -72,6 +72,19 @@ elanmoc_compose_cmd (
   return g_steal_pointer (&cmd_buf);
 }
 
+/* 04f3:0c7e with FW 3.04 never answers the re-enroll check, and enrollment
+ * has only been seen to work with sensor mode 0. The USB release number
+ * matches the firmware version and, unlike fw_ver, is already known when the
+ * sensor mode is first set. */
+static gboolean
+elanmoc_is_0c7e_fw304 (FpDevice *device)
+{
+  GUsbDevice *usb_dev = fpi_device_get_usb_device (device);
+
+  return g_usb_device_get_pid (usb_dev) == 0x0c7e &&
+         g_usb_device_get_release (usb_dev) == 0x0304;
+}
+
 static void
 elanmoc_cmd_ack_cb (FpiDeviceElanmoc *self,
                     uint8_t          *buffer_in,
@@ -456,6 +469,17 @@ elan_enroll_run_state (FpiSsm *ssm, FpDevice *dev)
       break;
 
     case MOC_ENROLL_REENROLL_CHECK:
+      if (elanmoc_is_0c7e_fw304 (dev))
+        {
+          if (self->curr_enrolled == (ELAN_MAX_ENROLL_NUM + 1))
+            {
+              fpi_ssm_mark_failed (ssm, fpi_device_error_new (FP_DEVICE_ERROR_DATA_FULL));
+              break;
+            }
+          self->num_frames = 0;
+          fpi_ssm_next_state (ssm);
+          break;
+        }
       data = fpi_ssm_get_data (ssm);
       cmd_buf = elanmoc_compose_cmd (&elanmoc_check_reenroll_cmd);
       memcpy (cmd_buf + 3, data, ELAN_USERDATE_SIZE);
@@ -788,7 +812,7 @@ elan_identify_run_state (FpiSsm *ssm, FpDevice *dev)
     case IDENTIFY_SET_MODE:
       fp_info ("elanmoc %s IDENTIFY_SET_MODE", __func__);
       cmd_buf = elanmoc_compose_cmd (&elanmoc_set_mod_cmd);
-      cmd_buf[3] = 0x03;
+      cmd_buf[3] = elanmoc_is_0c7e_fw304 (dev) ? 0x00 : 0x03;
       elanmoc_get_cmd (dev, cmd_buf, elanmoc_set_mod_cmd.cmd_len, elanmoc_set_mod_cmd.resp_len, 0, elanmoc_cmd_ack_cb);
       break;
 
@@ -1032,7 +1056,7 @@ dev_init_handler (FpiSsm *ssm, FpDevice *dev)
 
     case DEV_SET_MODE:
       cmd_buf = elanmoc_compose_cmd (&elanmoc_set_mod_cmd);
-      cmd_buf[3] = 0x03;
+      cmd_buf[3] = elanmoc_is_0c7e_fw304 (dev) ? 0x00 : 0x03;
       elanmoc_get_cmd (dev, cmd_buf, elanmoc_set_mod_cmd.cmd_len, elanmoc_set_mod_cmd.resp_len, 0, elanmoc_cmd_ack_cb);
       break;
 
