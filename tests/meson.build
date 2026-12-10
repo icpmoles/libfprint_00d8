@@ -197,6 +197,9 @@ if get_option('introspection')
         driver_name = driver_test.split('-')[0]
         driver_envs = envs
         driver_envs.set('FP_DRIVERS_ALLOWLIST', driver_name)
+        if driver_test == 'synaptics' and libfprint_conf.has('HAVE_GUDEV')
+            driver_envs.set('FP_TEST_READER_POSITION', '1')
+        endif
 
         if (driver_name in supported_drivers and
             gusb_dep.version().version_compare('>= 0.3.0'))

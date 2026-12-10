@@ -36,6 +36,11 @@ assert open(persist).read().strip() == "0"
 assert open(wakeup).read().strip() == "disabled"
 
 assert d.get_driver() == "synaptics"
+position = FPrint.DevicePosition.UNKNOWN
+if os.getenv('FP_TEST_READER_POSITION'):
+    position = FPrint.DevicePosition.POWER_BUTTON | FPrint.DevicePosition.UNDER_THE_LID
+assert d.get_position() == position
+assert d.props.position == position
 assert not d.has_feature(FPrint.DeviceFeature.CAPTURE)
 assert d.has_feature(FPrint.DeviceFeature.IDENTIFY)
 assert d.has_feature(FPrint.DeviceFeature.VERIFY)

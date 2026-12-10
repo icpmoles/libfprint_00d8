@@ -86,6 +86,41 @@ typedef enum {
 } FpScanType;
 
 /**
+ * FpDevicePosition:
+ * @FP_DEVICE_POSITION_UNKNOWN: No known position.
+ * @FP_DEVICE_POSITION_EDGE: On an edge of the enclosure.
+ * @FP_DEVICE_POSITION_SCREEN: In the screen.
+ * @FP_DEVICE_POSITION_BACK: On the back of the enclosure.
+ * @FP_DEVICE_POSITION_LEFT: Towards the left.
+ * @FP_DEVICE_POSITION_RIGHT: Towards the right.
+ * @FP_DEVICE_POSITION_TOP: Towards the top.
+ * @FP_DEVICE_POSITION_BOTTOM: Towards the bottom.
+ * @FP_DEVICE_POSITION_CENTER: Centered horizontally.
+ * @FP_DEVICE_POSITION_POWER_BUTTON: Integrated into the power button.
+ * @FP_DEVICE_POSITION_KEYBOARD: In the keyboard area.
+ * @FP_DEVICE_POSITION_UNDER_THE_LID: Physically covered when the lid is closed.
+ *
+ * Flags describing the reader in the device's normal operating orientation.
+ * Combine a surface with directions, for example screen, bottom and center.
+ * A power button can be on the side or under the lid. Only the under-the-lid
+ * flag indicates known lid coverage. Missing flags do not imply accessibility.
+ */
+typedef enum /*< flags >*/ {
+  FP_DEVICE_POSITION_UNKNOWN = 0,
+  FP_DEVICE_POSITION_EDGE = 1 << 0,
+  FP_DEVICE_POSITION_SCREEN = 1 << 1,
+  FP_DEVICE_POSITION_BACK = 1 << 2,
+  FP_DEVICE_POSITION_LEFT = 1 << 3,
+  FP_DEVICE_POSITION_RIGHT = 1 << 4,
+  FP_DEVICE_POSITION_TOP = 1 << 5,
+  FP_DEVICE_POSITION_BOTTOM = 1 << 6,
+  FP_DEVICE_POSITION_CENTER = 1 << 7,
+  FP_DEVICE_POSITION_POWER_BUTTON = 1 << 8,
+  FP_DEVICE_POSITION_KEYBOARD = 1 << 9,
+  FP_DEVICE_POSITION_UNDER_THE_LID = 1 << 10,
+} FpDevicePosition;
+
+/**
  * FpTemperature:
  * @FP_TEMPERATURE_COLD: Sensor is considered cold.
  * @FP_TEMPERATURE_WARM: Sensor is warm, usage time may be limited.
@@ -225,6 +260,7 @@ const gchar *fp_device_get_device_id (FpDevice *device);
 const gchar *fp_device_get_name (FpDevice *device);
 gboolean     fp_device_is_open (FpDevice *device);
 FpScanType   fp_device_get_scan_type (FpDevice *device);
+FpDevicePosition fp_device_get_position (FpDevice *device);
 FpFingerStatusFlags fp_device_get_finger_status (FpDevice *device);
 gint         fp_device_get_nr_enroll_stages (FpDevice *device);
 FpTemperature fp_device_get_temperature (FpDevice *device);

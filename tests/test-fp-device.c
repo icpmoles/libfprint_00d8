@@ -170,6 +170,14 @@ test_device_get_name (void)
 }
 
 static void
+test_device_get_position (void)
+{
+  g_autoptr(FptContext) tctx = fpt_context_new_with_virtual_device (FPT_VIRTUAL_DEVICE_IMAGE);
+
+  g_assert_cmpuint (fp_device_get_position (tctx->device), ==, FP_DEVICE_POSITION_UNKNOWN);
+}
+
+static void
 test_device_get_scan_type (void)
 {
   g_autoptr(FptContext) tctx = fpt_context_new_with_virtual_device (FPT_VIRTUAL_DEVICE_IMAGE);
@@ -276,6 +284,7 @@ main (int argc, char *argv[])
   g_test_add_func ("/device/sync/get_driver", test_device_get_driver);
   g_test_add_func ("/device/sync/get_device_id", test_device_get_device_id);
   g_test_add_func ("/device/sync/get_name", test_device_get_name);
+  g_test_add_func ("/device/sync/get_position", test_device_get_position);
   g_test_add_func ("/device/sync/get_scan_type", test_device_get_scan_type);
   g_test_add_func ("/device/sync/get_finger_status", test_device_get_finger_status);
   g_test_add_func ("/device/sync/get_nr_enroll_stages", test_device_get_nr_enroll_stages);

@@ -218,6 +218,13 @@ udev_rules = get_option('udev_rules')
 install_udev_rules = udev_rules.enabled()
 
 optional_deps = []
+if host_machine.system() == 'linux'
+    gudev_dep = dependency('gudev-1.0', required: 'udev' in driver_helpers)
+    if gudev_dep.found()
+        libfprint_conf.set10('HAVE_GUDEV', true)
+        optional_deps += gudev_dep
+    endif
+endif
 
 # Resolve extra dependencies
 foreach i : driver_helpers
@@ -246,27 +253,12 @@ foreach i : driver_helpers
     elif i == 'udev'
         install_udev_rules = true
 
-        gudev_dep = dependency('gudev-1.0', required: false)
-        if not gudev_dep.found()
-            error('udev is required for SPI support')
-        endif
-
         libfprint_conf.set10('HAVE_UDEV', true)
-
-        optional_deps += gudev_dep
     endif
 endforeach
 
 if udev_rules.disabled()
     install_udev_rules = false
-endif
-
-if install_udev_rules
-    udev_rules_dir = get_option('udev_rules_dir')
-    if udev_rules_dir == 'auto'
-        udev_dep = dependency('udev')
-        udev_rules_dir = udev_dep.get_variable(pkgconfig: 'udevdir') + '/rules.d'
-    endif
 endif
 
 # FIXME: All the drivers should be fixed by adjusting the byte order.
@@ -288,26 +280,37 @@ endif
 root_inc = include_directories('.')
 
 udev_hwdb = get_option('udev_hwdb')
-if not udev_hwdb.disabled()
+udev_hwdb_dir = get_option('udev_hwdb_dir')
+udev_rules_dir = get_option('udev_rules_dir')
+install_autosuspend_hwdb = not udev_hwdb.disabled() and udev_hwdb_dir != ''
+if install_autosuspend_hwdb
     # systemd v248 includes our autosuspend rules
     udev_versioned_dep = dependency('udev', version: '>= 248', required: false)
-    udev_hwdb_dir = get_option('udev_hwdb_dir')
-    if udev_hwdb.auto()
-        if udev_versioned_dep.found()
-            udev_hwdb_dir = ''
-        endif
-    else
-        if udev_versioned_dep.found()
+    if udev_versioned_dep.found()
+        if udev_hwdb.auto()
+            install_autosuspend_hwdb = false
+        else
             warning('udev hwdb will be installed by both systemd and libfprint')
         endif
     endif
+endif
 
-    if udev_hwdb_dir == 'auto'
-        udev_dep = dependency('udev')
-        udev_hwdb_dir = udev_dep.get_variable(pkgconfig: 'udevdir') + '/hwdb.d'
+install_reader_placement = host_machine.system() == 'linux' and not udev_rules.disabled() and udev_rules_dir != '' and udev_hwdb_dir != ''
+need_rules_dir = udev_rules_dir == 'auto' and (install_udev_rules or install_reader_placement)
+need_hwdb_dir = udev_hwdb_dir == 'auto' and (install_autosuspend_hwdb or install_reader_placement)
+if need_rules_dir or need_hwdb_dir
+    udev_dep = dependency('udev', required: (need_rules_dir and install_udev_rules) or (need_hwdb_dir and install_autosuspend_hwdb))
+    if udev_dep.found()
+        udev_dir = udev_dep.get_variable(pkgconfig: 'udevdir')
+        if need_rules_dir
+            udev_rules_dir = udev_dir / 'rules.d'
+        endif
+        if need_hwdb_dir
+            udev_hwdb_dir = udev_dir / 'hwdb.d'
+        endif
+    else
+        install_reader_placement = false
     endif
-else
-    udev_hwdb_dir = ''
 endif
 
 if get_option('gtk-examples')

@@ -7,7 +7,7 @@ option('introspection',
        type: 'boolean',
        value: true)
 option('udev_rules',
-       description: 'Whether to create and install udev rules (auto: turn on when needed by a driver)',
+       description: 'Install udev rules (auto: driver rules when needed, reader placement on Linux when udev directories resolve; disabled: install neither)',
        type: 'feature',
        value: 'auto')
 option('udev_rules_dir',

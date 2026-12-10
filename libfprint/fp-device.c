@@ -22,6 +22,10 @@
 #include "fpi-log.h"
 
 #include "fp-device-private.h"
+#include <config.h>
+#ifdef HAVE_GUDEV
+#include <gudev/gudev.h>
+#endif
 
 /**
  * SECTION: fp-device
@@ -47,6 +51,7 @@ enum {
   PROP_REMOVED,
   PROP_NR_ENROLL_STAGES,
   PROP_SCAN_TYPE,
+  PROP_POSITION,
   PROP_FINGER_STATUS,
   PROP_TEMPERATURE,
   PROP_FPI_ENVIRON,
@@ -161,6 +166,44 @@ setup_task_cancellable (FpDevice *device)
     }
 }
 
+#ifdef HAVE_GUDEV
+static FpDevicePosition
+usb_reader_position (GUsbDevice *device)
+{
+  g_autoptr(GUdevClient) client = NULL;
+  g_autoptr(GUdevDevice) udev_device = NULL;
+  g_autofree char *path = NULL;
+  GFlagsClass *flags;
+  FpDevicePosition position = FP_DEVICE_POSITION_UNKNOWN;
+  const char * const *names;
+
+#if G_USB_CHECK_VERSION (0, 4, 4)
+  if (g_usb_device_is_emulated (device))
+    return position;
+#endif
+
+  path = g_strdup_printf ("/dev/bus/usb/%03u/%03u",
+                          g_usb_device_get_bus (device),
+                          g_usb_device_get_address (device));
+  client = g_udev_client_new (NULL);
+  udev_device = g_udev_client_query_by_device_file (client, path);
+  if (!udev_device)
+    return position;
+
+  names = g_udev_device_get_property_as_strv (udev_device, "ID_FINGERPRINT_READER_POSITION");
+  flags = g_type_class_ref (FP_TYPE_DEVICE_POSITION);
+  for (guint i = 0; names && names[i]; i++)
+    {
+      GFlagsValue *value = g_flags_get_value_by_nick (flags, names[i]);
+
+      if (value)
+        position |= value->value;
+    }
+  g_type_class_unref (flags);
+  return position;
+}
+#endif
+
 static void
 fp_device_constructed (GObject *object)
 {
@@ -171,6 +214,10 @@ fp_device_constructed (GObject *object)
   g_assert (cls->features != FP_DEVICE_FEATURE_NONE);
 
   priv->type = cls->type;
+#ifdef HAVE_GUDEV
+  if (priv->usb_device)
+    priv->position = usb_reader_position (priv->usb_device);
+#endif
   if (cls->nr_enroll_stages)
     priv->nr_enroll_stages = cls->nr_enroll_stages;
   priv->scan_type = cls->scan_type;
@@ -259,6 +306,10 @@ fp_device_get_property (GObject    *object,
 
     case PROP_SCAN_TYPE:
       g_value_set_enum (value, priv->scan_type);
+      break;
+
+    case PROP_POSITION:
+      g_value_set_flags (value, priv->position);
       break;
 
     case PROP_FINGER_STATUS:
@@ -450,6 +501,11 @@ fp_device_class_init (FpDeviceClass *klass)
                        "The scan type of the device",
                        FP_TYPE_SCAN_TYPE, FP_SCAN_TYPE_SWIPE,
                        G_PARAM_STATIC_STRINGS | G_PARAM_READABLE);
+
+  properties[PROP_POSITION] =
+    g_param_spec_flags ("position", "Position", "Physical position of the reader",
+                        FP_TYPE_DEVICE_POSITION, FP_DEVICE_POSITION_UNKNOWN,
+                        G_PARAM_STATIC_STRINGS | G_PARAM_READABLE);
 
   properties[PROP_FINGER_STATUS] =
     g_param_spec_flags ("finger-status",
@@ -686,6 +742,23 @@ fp_device_get_scan_type (FpDevice *device)
   g_return_val_if_fail (FP_IS_DEVICE (device), FP_SCAN_TYPE_SWIPE);
 
   return priv->scan_type;
+}
+
+/**
+ * fp_device_get_position:
+ * @device: A #FpDevice
+ *
+ * Returns: The known #FpDevicePosition flags, or %FP_DEVICE_POSITION_UNKNOWN
+ *   if no placement information is available.
+ */
+FpDevicePosition
+fp_device_get_position (FpDevice *device)
+{
+  FpDevicePrivate *priv = fp_device_get_instance_private (device);
+
+  g_return_val_if_fail (FP_IS_DEVICE (device), FP_DEVICE_POSITION_UNKNOWN);
+
+  return priv->position;
 }
 
 /**

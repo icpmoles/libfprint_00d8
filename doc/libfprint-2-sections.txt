@@ -22,6 +22,7 @@ FP_DEVICE_ERROR
 FpDeviceType
 FpDeviceFeature
 FpScanType
+FpDevicePosition
 FpDeviceRetry
 FpDeviceError
 FpFingerStatusFlags
@@ -33,6 +34,7 @@ fp_device_get_driver
 fp_device_get_device_id
 fp_device_get_name
 fp_device_get_scan_type
+fp_device_get_position
 fp_device_get_nr_enroll_stages
 fp_device_get_finger_status
 fp_device_get_features
