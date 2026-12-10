@@ -51,19 +51,20 @@ typedef struct
     gchar *hidraw_path;
   } udev_data;
 
-  gboolean        is_removed;
-  gboolean        is_open;
-  gboolean        is_suspended;
+  gboolean         is_removed;
+  gboolean         is_open;
+  gboolean         is_suspended;
 
-  gchar          *device_id;
-  gchar          *device_name;
-  FpScanType      scan_type;
-  FpDeviceFeature features;
+  gchar           *device_id;
+  gchar           *device_name;
+  FpScanType       scan_type;
+  FpDevicePosition position;
+  FpDeviceFeature  features;
 
-  guint64         driver_data;
+  guint64          driver_data;
 
-  gint            nr_enroll_stages;
-  GSList         *sources;
+  gint             nr_enroll_stages;
+  GSList          *sources;
 
   /* We always make sure that only one task is run at a time. */
   FpiDeviceAction     current_action;

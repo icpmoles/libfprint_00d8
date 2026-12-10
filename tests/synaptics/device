@@ -7,6 +7,7 @@ E: DEVNUM=002
 E: DEVTYPE=usb_device
 E: DRIVER=usb
 E: ID_AUTOSUSPEND=1
+E: ID_FINGERPRINT_READER_POSITION=power-button future-position under-the-lid
 E: ID_BUS=usb
 E: ID_MODEL=00fc
 E: ID_MODEL_ENC=00fc
