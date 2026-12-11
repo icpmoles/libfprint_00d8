@@ -35,6 +35,7 @@ drivers_tests = {
     'aes2501': { 'timeout': 20 },
     'aes2550': {},
     'aes3500': {},
+    'canvasbio2000': { 'timeout': 60 },
     'elan': {},
     'elan-cobo': {},
     'elanmoc': {},
