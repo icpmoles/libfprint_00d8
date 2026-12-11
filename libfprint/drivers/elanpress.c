@@ -29,6 +29,9 @@
 static const guint8 cmd_get_fw_ver[ELANPRESS_CMD_LEN] = {0x40, 0x19};
 static const guint8 cmd_get_sensor_dim[ELANPRESS_CMD_LEN] = {0x00, 0x0c};
 static const guint8 cmd_get_calib_mean[ELANPRESS_CMD_LEN] = {0x40, 0x24};
+/* the elan driver's get_calib_status_cmd: sending it starts the
+ * calibration, and the reply is its status */
+static const guint8 cmd_calibrate[ELANPRESS_CMD_LEN] = {0x40, 0x23};
 static const guint8 cmd_led_on[ELANPRESS_CMD_LEN] = {0x40, 0x31};
 static const guint8 cmd_pre_scan[ELANPRESS_CMD_LEN] = {0x40, 0x3f};
 static const guint8 cmd_get_image[ELANPRESS_CMD_LEN] = {0x00, 0x09};
@@ -59,6 +62,14 @@ struct _FpiDeviceElanPress
   guint16 *clean_background;
   guint16  calib_mean;
   int      bg_attempts;
+
+  gboolean can_calibrate;
+  /* set when a calibration runs and cleared by the next clean background,
+   * so a sensor that stays uncalibrated is not recalibrated on every
+   * background it returns */
+  gboolean calib_tried;
+  int      calib_polls_left;
+  guint8   calib_status;
 
   /* raw frames of the touch being captured, newest first */
   GSList  *frames;
@@ -545,6 +556,10 @@ enum capture_states {
   CAPTURE_FRAME_DECIDE,
   CAPTURE_FRAME_READ,
   CAPTURE_FRAME_NEXT,
+  /* entered only from CAPTURE_BG_CHECK; returns to CAPTURE_CALIB_MEAN_SEND */
+  CAPTURE_CALIBRATE_SEND,
+  CAPTURE_CALIBRATE_READ,
+  CAPTURE_CALIBRATE_CHECK,
   CAPTURE_NUM_STATES,
 };
 
@@ -589,6 +604,32 @@ elanpress_calib_mean_cb (FpiUsbTransfer *transfer, FpDevice *dev,
 
   /* same arithmetic as the elan driver */
   self->calib_mean = transfer->buffer[0] * 0xff + transfer->buffer[1];
+  fpi_ssm_next_state (transfer->ssm);
+}
+
+static void
+elanpress_calib_status_cb (FpiUsbTransfer *transfer, FpDevice *dev,
+                           gpointer user_data, GError *error)
+{
+  FpiDeviceElanPress *self = FPI_DEVICE_ELANPRESS (dev);
+  guint8 status;
+
+  if (error)
+    {
+      fpi_ssm_mark_failed (transfer->ssm, error);
+      return;
+    }
+
+  /* The device may still answer DONE from before the calibration started
+   * and only then switch to RUNNING, so it is done when DONE follows a
+   * RUNNING, as in the elan driver */
+  status = transfer->buffer[0];
+  fp_dbg ("calibration status: 0x%02x", status);
+  if (status == ELANPRESS_CALIB_RUNNING)
+    self->calib_status = ELANPRESS_CALIB_RUNNING;
+  else if (status == ELANPRESS_CALIB_DONE &&
+           self->calib_status == ELANPRESS_CALIB_RUNNING)
+    self->calib_status = ELANPRESS_CALIB_DONE;
   fpi_ssm_next_state (transfer->ssm);
 }
 
@@ -646,6 +687,26 @@ elanpress_background_ok (FpiDeviceElanPress *self)
   return delta <= ELANPRESS_BG_MAX_DELTA;
 }
 
+static gboolean
+elanpress_should_calibrate (FpiDeviceElanPress *self)
+{
+  double mean, sd;
+
+  if (!self->can_calibrate || self->calib_tried ||
+      self->fw_ver < ELANPRESS_MIN_CALIBRATION_FW)
+    return FALSE;
+
+  elanpress_frame_stats (self->background, self->frame_width,
+                         self->frame_height, &mean, &sd);
+  if (mean >= ELANPRESS_CALIBRATED_MIN_BG_MEAN &&
+      self->calib_mean <= ELANPRESS_CALIBRATED_MAX_CALIB_MEAN)
+    return FALSE;
+
+  fp_dbg ("sensor not calibrated: background mean %.0f sd %.0f, "
+          "calibration mean %d", mean, sd, self->calib_mean);
+  return TRUE;
+}
+
 static void
 capture_run_state (FpiSsm *ssm, FpDevice *dev)
 {
@@ -688,9 +749,19 @@ capture_run_state (FpiSsm *ssm, FpDevice *dev)
       break;
 
     case CAPTURE_BG_CHECK:
+      if (elanpress_should_calibrate (self))
+        {
+          fp_dbg ("calibrating");
+          self->calib_tried = TRUE;
+          self->calib_status = 0;
+          self->calib_polls_left = ELANPRESS_CALIB_POLLS;
+          fpi_ssm_jump_to_state (ssm, CAPTURE_CALIBRATE_SEND);
+          break;
+        }
       self->bg_attempts++;
       if (elanpress_background_ok (self))
         {
+          self->calib_tried = FALSE;
           g_free (self->clean_background);
           self->clean_background = g_memdup2 (self->background,
                                               frame_bytes);
@@ -785,6 +856,36 @@ capture_run_state (FpiSsm *ssm, FpDevice *dev)
         fpi_ssm_mark_completed (ssm);
       else
         fpi_ssm_jump_to_state (ssm, CAPTURE_WAIT_ON_SEND);
+      break;
+
+    case CAPTURE_CALIBRATE_SEND:
+      elanpress_send_cmd (ssm, dev, cmd_calibrate);
+      break;
+
+    case CAPTURE_CALIBRATE_READ:
+      elanpress_read (ssm, dev, ELANPRESS_EP_CMD_IN, 1,
+                      ELANPRESS_CMD_TIMEOUT, elanpress_calib_status_cb);
+      break;
+
+    case CAPTURE_CALIBRATE_CHECK:
+      self->calib_polls_left--;
+      if (self->calib_status == ELANPRESS_CALIB_DONE)
+        {
+          fp_dbg ("calibration done");
+        }
+      else if (self->calib_polls_left > 0)
+        {
+          fpi_ssm_jump_to_state_delayed (ssm, CAPTURE_CALIBRATE_SEND,
+                                         ELANPRESS_CALIB_POLL_MS);
+          break;
+        }
+      else
+        {
+          /* carry on as without calibration rather than fail the action */
+          fp_warn ("calibration did not finish after %d status polls",
+                   ELANPRESS_CALIB_POLLS);
+        }
+      fpi_ssm_jump_to_state (ssm, CAPTURE_CALIB_MEAN_SEND);
       break;
     }
 }
@@ -1115,6 +1216,9 @@ elanpress_load_config (FpiDeviceElanPress *self)
   self->min_mean = gates.min_mean;
   self->min_contrast = gates.min_contrast;
   self->min_coverage = gates.min_coverage;
+  /* the only pad on which the device-side calibration was seen to finish;
+   * on 0c3d fw 0x0165 it never leaves ELANPRESS_CALIB_RUNNING */
+  self->can_calibrate = idx == ELANPRESS_0C4B;
   fpi_device_set_nr_enroll_stages (dev, self->enroll_stages);
 }
 

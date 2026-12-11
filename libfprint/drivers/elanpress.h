@@ -72,6 +72,19 @@
 /* first firmware that answers the calibration-mean command */
 #define ELANPRESS_MIN_CALIBRATION_FW 0x0138
 
+/* An uncalibrated sensor (seen on 0c4b fw 0x2411) returns all-zero
+ * background frames, sometimes with a calibration mean of 16320, and later
+ * noisy frames that pass the background check but fail every quality gate.
+ * A finger raises the background mean, so a calibrated sensor never
+ * returns one this low. */
+#define ELANPRESS_CALIBRATED_MIN_BG_MEAN 500
+#define ELANPRESS_CALIBRATED_MAX_CALIB_MEAN 10000
+/* the elan driver allows 10; on 0c4b calibration finishes within 2 */
+#define ELANPRESS_CALIB_POLLS 20
+#define ELANPRESS_CALIB_POLL_MS 50
+#define ELANPRESS_CALIB_RUNNING 0x01
+#define ELANPRESS_CALIB_DONE 0x03
+
 G_DECLARE_FINAL_TYPE (FpiDeviceElanPress, fpi_device_elanpress, FPI,
                       DEVICE_ELANPRESS, FpDevice);
 
