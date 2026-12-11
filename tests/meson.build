@@ -40,6 +40,7 @@ drivers_tests = {
     'elanmoc': {},
     'elanpress': { 'timeout': 90 },
     'elanpress-short-reply': { 'timeout': 30 },
+    'elanpress-calibrated': { 'timeout': 30 },
     'elanspi': { 'timeout': 30 },
     'synaptics': {},
     'upektc_img': {},
