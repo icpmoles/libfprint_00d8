@@ -38,6 +38,9 @@ drivers_tests = {
     'elan': {},
     'elan-cobo': {},
     'elanmoc': {},
+    'elanpress': { 'timeout': 90 },
+    'elanpress-short-reply': { 'timeout': 30 },
+    'elanpress-calibrated': { 'timeout': 30 },
     'elanspi': { 'timeout': 30 },
     'synaptics': {},
     'upektc_img': {},
@@ -276,6 +279,14 @@ if get_option('introspection')
         endif
     endforeach
 
+    if 'elanpress' in supported_drivers
+        test('elanpress-recordings',
+            python3,
+            args: [files('elanpress-recordings.py'), '--check'],
+            suite: ['drivers', 'no-valgrind'],
+        )
+    endif
+
     if  installed_tests and driver_tests_enabled
         install_data(umockdev_test.full_path(),
             install_dir: installed_tests_execdir,
@@ -378,6 +389,66 @@ foreach test_name: unit_tests
         },
     )
 endforeach
+
+if 'elanpress' in supported_drivers
+    test_exe = executable('test-elanpress-match',
+        sources: [
+            'test-elanpress-match.c',
+            '../libfprint/drivers/elanpress-match.c',
+        ],
+        include_directories: [ root_inc, include_directories('../libfprint/drivers') ],
+        dependencies: [ glib_dep, mathlib_dep ],
+        c_args: common_cflags,
+        install: installed_tests,
+        install_dir: installed_tests_execdir,
+    )
+    test('elanpress-match',
+        test_exe,
+        suite: ['unit-tests'],
+        env: envs,
+    )
+
+    configure_file(
+        input: 'test.in',
+        output: 'elanpress-match.test',
+        install: installed_tests,
+        install_dir: installed_tests_testdir,
+        configuration: {
+            'exec': installed_tests_execdir / 'test-elanpress-match',
+            'env': envs_str,
+            'extra_content': '',
+        },
+    )
+
+    # the second build leaves out the intrinsics, for the portable loops
+    foreach name, args: { 'elanpress-sums': [], 'elanpress-sums-portable': ['-DELANPRESS_NO_INTRINSICS'] }
+        test_exe = executable('test-' + name,
+            sources: 'test-elanpress-sums.c',
+            include_directories: [ root_inc, include_directories('../libfprint/drivers') ],
+            dependencies: [ glib_dep, mathlib_dep ],
+            c_args: common_cflags + args,
+            install: installed_tests,
+            install_dir: installed_tests_execdir,
+        )
+        test(name,
+            test_exe,
+            suite: ['unit-tests'],
+            env: envs,
+        )
+
+        configure_file(
+            input: 'test.in',
+            output: name + '.test',
+            install: installed_tests,
+            install_dir: installed_tests_testdir,
+            configuration: {
+                'exec': installed_tests_execdir / 'test-' + name,
+                'env': envs_str,
+                'extra_content': '',
+            },
+        )
+    endforeach
+endif
 
 # Run udev rule generator with fatal warnings
 hwdb_envs = envs
