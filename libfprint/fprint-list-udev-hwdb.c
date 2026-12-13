@@ -308,6 +308,10 @@ main (int argc, char **argv)
       if (cls->type != FP_DEVICE_TYPE_USB)
         continue;
 
+      /* 5110 is already on the allowlist. 5130 must stay awake. */
+      if (g_str_equal (cls->id, "goodixtls511"))
+        continue;
+
       print_driver (cls);
     }
 
