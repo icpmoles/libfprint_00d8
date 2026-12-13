@@ -62,10 +62,10 @@ image: $FEDORA_IMAGE
     - ./.ci/check-abi ${LAST_ABI_BREAK} $(git rev-parse HEAD)
 
 .standard_job:
-  # Forks use the published Fedora image, which lacks the optional TLS headers.
+  # Older copies of the shared Fedora image lack the optional TLS headers.
   before_script:
     - |
-      if [ "$CI_JOB_STAGE" != check-source ] && ! pkg-config --exists gnutls; then
+      if [ "$CI_JOB_STAGE" != check-source ] && ! pkg-config --exists 'gnutls >= 3.6.0'; then
         dnf -y install gnutls-devel
       fi
   rules:
@@ -254,6 +254,7 @@ flatpak:
     # a list of packages to install
     FDO_DISTRIBUTION_PACKAGES:
       $LIBFPRINT_DEPENDENCIES
+      gnutls-devel
       vala
       libpcap-devel
       libudev-devel
