@@ -656,7 +656,6 @@ tls_init_done_cb (FpDevice *dev, gpointer user_data, GError *error)
 
   if (error)
     {
-      fp_err ("failed to complete tls activation: %s", error->message);
       fpi_ssm_mark_failed (ssm, error);
       return;
     }

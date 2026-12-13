@@ -60,7 +60,7 @@ typedef struct _GoodixTlsServer
  * @emulation: use deterministic parameters for test replay
  * @error: output error
  *
- * Initialises the GnuTLS session with TLS 1.2 DHE-PSK (32 zero-byte key).
+ * Initialises the TLS 1.2 session using the experimental shared PSK.
  * Returns: %TRUE on success.
  */
 gboolean goodix_tls_server_init (GoodixTlsServer *self,
@@ -87,14 +87,16 @@ int goodix_tls_server_read (GoodixTlsServer *self,
  * @self:   server context
  * @data:   encrypted bytes received from the sensor
  * @length: number of bytes
+ * @error: output error
  *
  * Feeds encrypted data from the sensor into the TLS engine and advances
  * the handshake if it is not yet complete.
- * Returns: @length on success, -1 on handshake error.
+ * Returns: %TRUE if the input was accepted, %FALSE on handshake failure.
  */
-int goodix_tls_client_write (GoodixTlsServer *self,
-                             guint8          *data,
-                             guint16          length);
+gboolean goodix_tls_client_write (GoodixTlsServer *self,
+                                  const guint8    *data,
+                                  guint16          length,
+                                  GError         **error);
 
 /**
  * goodix_tls_client_read:

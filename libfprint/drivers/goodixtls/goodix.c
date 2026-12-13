@@ -906,13 +906,9 @@ on_goodix_tls_read_handshake (FpDevice *dev, guint8 *data, guint16 length,
   FpiDeviceGoodixTls *self = FPI_DEVICE_GOODIXTLS (dev);
   FpiDeviceGoodixTlsPrivate *priv = fpi_device_goodixtls_get_instance_private (self);
 
-  int sent = goodix_tls_client_write (priv->tls_hop, data, length);
-
-  if (sent < 0)
+  if (!goodix_tls_client_write (priv->tls_hop, data, length, &error))
     {
-      fpi_ssm_mark_failed (ssm, g_error_new (g_io_error_quark (), sent,
-                                             "failed to sent data to "
-                                             "tls server"));
+      fpi_ssm_mark_failed (ssm, error);
       return;
     }
   fpi_ssm_next_state (ssm);
@@ -972,9 +968,8 @@ tls_handshake_run (FpiSsm *ssm, FpDevice *dev)
       int size = goodix_tls_client_read (priv->tls_hop, buff, sizeof (buff));
       if (size <= 0)
         {
-          fpi_ssm_mark_failed (ssm, g_error_new (g_io_error_quark (), size,
-                                                 "failed to read tls server "
-                                                 "hello"));
+          fpi_ssm_mark_failed (ssm, g_error_new_literal (G_TLS_ERROR, G_TLS_ERROR_HANDSHAKE,
+                                                         "Missing Goodix TLS server hello"));
           return;
         }
       GError *err = NULL;
@@ -1029,10 +1024,9 @@ on_goodix_request_tls_connection (FpDevice *dev, guint8 *data, guint16 length,
   FpiDeviceGoodixTls *self = FPI_DEVICE_GOODIXTLS (user_data);
   FpiDeviceGoodixTlsPrivate *priv = fpi_device_goodixtls_get_instance_private (self);
 
-  int sent = goodix_tls_client_write (priv->tls_hop, data, length);
-  if (sent < 0)
+  if (!goodix_tls_client_write (priv->tls_hop, data, length, &error))
     {
-      complete_tls_init (dev, NULL, fpi_device_error_new (FP_DEVICE_ERROR_PROTO));
+      complete_tls_init (dev, NULL, error);
       return;
     }
 
@@ -1057,7 +1051,6 @@ goodix_tls_init (FpDevice *dev, GoodixNoneCallback callback, gpointer user_data)
   GError *err = NULL;
   if (!goodix_tls_server_init (priv->tls_hop, fpi_device_emulation_mode_enabled (dev), &err))
     {
-      fp_err ("failed to init tls server: %s (code: %d)", err->message, err->code);
       g_clear_pointer (&priv->tls_hop, g_free);
 
       complete_tls_init (dev, NULL, err);
@@ -1097,12 +1090,9 @@ goodix_tls_ready_image_handler (FpDevice *dev, guint8 *data, guint16 length,
   FpiDeviceGoodixTls *self = FPI_DEVICE_GOODIXTLS (dev);
   FpiDeviceGoodixTlsPrivate *priv = fpi_device_goodixtls_get_instance_private (self);
 
-  int sent = goodix_tls_client_write (priv->tls_hop, data, length);
-  if (sent < 0)
+  if (!goodix_tls_client_write (priv->tls_hop, data, length, &error))
     {
-      callback (dev, NULL, 0, cb_info->user_data,
-                g_error_new (G_IO_ERROR, G_IO_ERROR_FAILED,
-                             "TLS image write failed: %d", sent));
+      callback (dev, NULL, 0, cb_info->user_data, error);
       return;
     }
 

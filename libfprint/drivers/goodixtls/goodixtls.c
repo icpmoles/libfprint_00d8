@@ -196,8 +196,8 @@ goodix_tls_server_init (GoodixTlsServer *self, gboolean emulation, GError **erro
  * goodix_tls_client_write: feed encrypted bytes from the sensor into the
  * TLS engine.  If the handshake is not yet complete, advance it.
  */
-int
-goodix_tls_client_write (GoodixTlsServer *self, guint8 *data, guint16 length)
+gboolean
+goodix_tls_client_write (GoodixTlsServer *self, const guint8 *data, guint16 length, GError **error)
 {
   g_byte_array_append (self->in_buf, data, length);
 
@@ -216,12 +216,13 @@ goodix_tls_client_write (GoodixTlsServer *self, guint8 *data, guint16 length)
         }
       else if (r != GNUTLS_E_AGAIN)
         {
-          fp_err ("gnutls_handshake error: %s", gnutls_strerror (r));
-          return -1;
+          g_set_error (error, G_TLS_ERROR, G_TLS_ERROR_HANDSHAKE,
+                       "Goodix TLS handshake failed: %s", gnutls_strerror (r));
+          return FALSE;
         }
     }
 
-  return length;
+  return TRUE;
 }
 
 /*
@@ -249,7 +250,16 @@ int
 goodix_tls_server_read (GoodixTlsServer *self, guint8 *data, guint32 length,
                         GError **error)
 {
-  int r = gnutls_record_recv (self->session, data, length);
+  int r;
+
+  if (!self->handshake_done)
+    {
+      g_set_error_literal (error, G_TLS_ERROR, G_TLS_ERROR_HANDSHAKE,
+                           "Goodix TLS handshake is incomplete");
+      return -1;
+    }
+
+  r = gnutls_record_recv (self->session, data, length);
 
   if (r < 0)
     g_set_error (error, G_IO_ERROR, G_IO_ERROR_FAILED, "gnutls_record_recv: %s",

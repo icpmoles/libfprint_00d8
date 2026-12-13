@@ -1,6 +1,8 @@
 /* SPDX-License-Identifier: LGPL-2.1-or-later */
 
+#include <errno.h>
 #include "drivers/goodixtls/goodix5xx.h"
+#include "drivers/goodixtls/goodixtls.h"
 #include "drivers/goodixtls/sigfm.h"
 
 GType fpi_device_goodixtls511_get_type (void);
@@ -122,6 +124,95 @@ test_print_roundtrip (void)
   sigfm_free_info (restored);
 }
 
+/* Use a GnuTLS client as the sensor. No USB or biometric data is needed. */
+typedef struct
+{
+  GoodixTlsServer server;
+  GError         *error;
+} TlsFixture;
+
+static ssize_t
+sensor_push (gnutls_transport_ptr_t ptr, const void *data, size_t len)
+{
+  TlsFixture *fixture = ptr;
+
+  g_assert_cmpuint (len, <=, G_MAXUINT16);
+  if (!fixture->error)
+    goodix_tls_client_write (&fixture->server, data, len, &fixture->error);
+  return len;
+}
+
+static ssize_t
+sensor_pull (gnutls_transport_ptr_t ptr, void *data, size_t len)
+{
+  TlsFixture *fixture = ptr;
+  int n = goodix_tls_client_read (&fixture->server, data, MIN (len, G_MAXUINT16));
+
+  if (n > 0)
+    return n;
+
+  errno = EAGAIN;
+  return -1;
+}
+
+static void
+test_tls (gconstpointer data)
+{
+  gboolean wrong_key = GPOINTER_TO_INT (data);
+  TlsFixture fixture = { 0 };
+  gnutls_session_t client;
+  gnutls_psk_client_credentials_t creds;
+  guint8 psk[32] = { 0 };
+  gnutls_datum_t key = { psk, sizeof (psk) };
+  guint8 record[8] = { 0 };
+
+  g_autoptr(GError) error = NULL;
+  int result = GNUTLS_E_AGAIN;
+
+  g_assert_true (goodix_tls_server_init (&fixture.server, FALSE, &error));
+  g_assert_no_error (error);
+  g_assert_cmpint (goodix_tls_server_read (&fixture.server, record, sizeof (record), &error), ==, -1);
+  g_assert_error (error, G_TLS_ERROR, G_TLS_ERROR_HANDSHAKE);
+  g_clear_error (&error);
+
+  psk[0] = wrong_key;
+  g_assert_cmpint (gnutls_psk_allocate_client_credentials (&creds), ==, 0);
+  g_assert_cmpint (gnutls_psk_set_client_credentials (creds, "test", &key, GNUTLS_PSK_KEY_RAW), ==, 0);
+  g_assert_cmpint (gnutls_init (&client, GNUTLS_CLIENT | GNUTLS_NONBLOCK), ==, 0);
+  g_assert_cmpint (gnutls_priority_set_direct (client, "NORMAL:-VERS-ALL:+VERS-TLS1.2:-KX-ALL:+PSK", NULL), ==, 0);
+  g_assert_cmpint (gnutls_credentials_set (client, GNUTLS_CRD_PSK, creds), ==, 0);
+  gnutls_transport_set_ptr (client, &fixture);
+  gnutls_transport_set_push_function (client, sensor_push);
+  gnutls_transport_set_pull_function (client, sensor_pull);
+
+  for (guint i = 0; i < 16 && !fixture.error && result == GNUTLS_E_AGAIN; i++)
+    result = gnutls_handshake (client);
+
+  if (wrong_key)
+    {
+      g_assert_error (fixture.error, G_TLS_ERROR, G_TLS_ERROR_HANDSHAKE);
+      g_clear_error (&fixture.error);
+      g_assert_false (fixture.server.handshake_done);
+      g_assert_cmpint (goodix_tls_server_read (&fixture.server, record, sizeof (record), &error), ==, -1);
+      g_assert_error (error, G_TLS_ERROR, G_TLS_ERROR_HANDSHAKE);
+    }
+  else
+    {
+      g_assert_no_error (fixture.error);
+      g_assert_cmpint (result, ==, 0);
+      g_assert_true (fixture.server.handshake_done);
+      g_assert_cmpint (gnutls_record_send (client, "test", 4), ==, 4);
+      g_assert_no_error (fixture.error);
+      g_assert_cmpint (goodix_tls_server_read (&fixture.server, record, sizeof (record), &error), ==, 4);
+      g_assert_no_error (error);
+      g_assert_cmpmem (record, 4, "test", 4);
+    }
+
+  gnutls_deinit (client);
+  gnutls_psk_free_client_credentials (creds);
+  goodix_tls_server_deinit (&fixture.server, NULL);
+}
+
 int
 main (int argc, char **argv)
 {
@@ -129,5 +220,7 @@ main (int argc, char **argv)
   g_test_add_func ("/goodixtls511/firmware", test_firmware);
   g_test_add_func ("/goodixtls511/frame", test_frame);
   g_test_add_func ("/goodixtls511/print-roundtrip", test_print_roundtrip);
+  g_test_add_data_func ("/goodixtls511/tls/shared-key", GINT_TO_POINTER (FALSE), test_tls);
+  g_test_add_data_func ("/goodixtls511/tls/wrong-key", GINT_TO_POINTER (TRUE), test_tls);
   return g_test_run ();
 }
