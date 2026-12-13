@@ -111,6 +111,9 @@ test_print_roundtrip (void)
   for (gsize i = 0; i < sizeof (pixels); i++)
     pixels[i] = g_rand_int_range (random, 0, 256);
 
+  g_assert_null (sigfm_extract (pixels, 0, 80));
+  g_assert_null (sigfm_extract (pixels, 64, 0));
+  g_assert_null (sigfm_extract (pixels, 64, G_MAXINT));
   original = sigfm_extract (pixels, 64, 80);
   g_assert_nonnull (original);
   blob = sigfm_serialize_binary (original, &size);

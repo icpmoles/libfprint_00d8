@@ -587,6 +587,11 @@ ransac_score (const SigfmImgInfo *frame, const SigfmImgInfo *enrolled,
 SigfmImgInfo *
 sigfm_extract (const SigfmPix *pix, int width, int height)
 {
+  /* FAST needs at least one interior pixel. Index arithmetic uses int. */
+  if (!pix || width <= 2 * FAST_BORDER || height <= 2 * FAST_BORDER ||
+      width > G_MAXINT / height)
+    return NULL;
+
   init_brief_pattern ();
 
   /* Blur for stable keypoint detection, but compute descriptors on the

@@ -478,15 +478,24 @@ scan_on_read_img (FpDevice *dev, guint8 *data, guint16 len, gpointer ssm, GError
    * stddev ≥ 40; background/air frames have stddev < 15. */
 #define QUALITY_STDDEV_MIN 25
   {
-    int npx = img->width * img->height;
-    long sum = 0;
-    for (int i = 0; i < npx; i++)
-      sum += img->data[i];
-    int mean = (int) (sum / npx);
-    long var = 0;
-    for (int i = 0; i < npx; i++)
+    gsize npx;
+    const guchar *pixels = fp_image_get_data (img, &npx);
+    guint64 sum = 0;
+    guint64 var = 0;
+
+    if (npx == 0)
       {
-        int d = (int) img->data[i] - mean;
+        g_object_unref (img);
+        fpi_ssm_mark_failed (ssm, fpi_device_error_new (FP_DEVICE_ERROR_DATA_INVALID));
+        return;
+      }
+
+    for (gsize i = 0; i < npx; i++)
+      sum += pixels[i];
+    int mean = (int) (sum / npx);
+    for (gsize i = 0; i < npx; i++)
+      {
+        int d = (int) pixels[i] - mean;
         var += d * d;
       }
     int stddev = (int) sqrt ((double) var / npx);
