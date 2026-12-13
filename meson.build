@@ -238,7 +238,7 @@ foreach i : driver_helpers
 
         libfprint_conf.set10('HAVE_PIXMAN', true)
         optional_deps += imaging_dep
-    elif i == 'gnutls'
+    elif i == 'gnutls' and build_machine.endian() == 'little'
         warning('Experimental goodixtls511 uses a publicly known PSK and cannot authenticate the sensor.')
         optional_deps += dependency('gnutls', version: '>= 3.6.0')
     elif i == 'openssl'
