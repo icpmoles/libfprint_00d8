@@ -141,6 +141,7 @@ drivers_info = {
     'upeksonly': {},
     'upekts': {},
     'goodixmoc': {},
+    'goodixtls511': { 'helper': ['gnutls'], 'endian_dependent': true },
     'nb1010': {},
     'fpcmoc': {},
     'realtek': {},
@@ -236,6 +237,8 @@ foreach i : driver_helpers
 
         libfprint_conf.set10('HAVE_PIXMAN', true)
         optional_deps += imaging_dep
+    elif i == 'gnutls'
+        optional_deps += dependency('gnutls', version: '>= 3.6.0')
     elif i == 'openssl'
         openssl_dep = dependency('openssl', version: '>= 3.0', required: false)
         if not openssl_dep.found()

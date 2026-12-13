@@ -157,7 +157,6 @@ static const FpIdEntry allowlist_id_table[] = {
   { .vid = 0x2541, .pid = 0x0236 },
   { .vid = 0x2541, .pid = 0x9711 },
   { .vid = 0x27c6, .pid = 0x5042 },
-  { .vid = 0x27c6, .pid = 0x5110 },
   { .vid = 0x27c6, .pid = 0x5117 },
   { .vid = 0x27c6, .pid = 0x5120 },
   { .vid = 0x27c6, .pid = 0x5125 },
@@ -206,6 +205,8 @@ static const FpIdEntry allowlist_id_table[] = {
 };
 
 static const FpIdEntry denylist_id_table[] = {
+  /* The HC460 sensor loses its TLS session on USB autosuspend. */
+  { .vid = 0x27c6, .pid = 0x5130 },
   { .vid = 0x0483, .pid = 0x2016 },
   /* https://bugs.freedesktop.org/show_bug.cgi?id=66659 */
   { .vid = 0x045e, .pid = 0x00bb },

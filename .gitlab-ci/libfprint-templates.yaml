@@ -15,6 +15,7 @@
     glibc-devel
     gobject-introspection-devel
     gnome-desktop-testing
+    gnutls-devel
     gtk-doc
     gtk3-devel
     libabigail
@@ -45,6 +46,7 @@
       glibc \
       libgusb \
       libusb \
+      gnutls \
       openssl \
       pixman \
       python3-gobject \

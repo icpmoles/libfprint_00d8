@@ -325,6 +325,11 @@ endif
 
 unit_tests_deps = { 'fpi-assembling' : [cairo_dep] }
 
+if 'goodixtls511' in supported_drivers
+    unit_tests += ['goodixtls511']
+    unit_tests_deps += {'goodixtls511': [declare_dependency(link_with: libfprint_drivers)]}
+endif
+
 foreach test_name: unit_tests
     if unit_tests_deps.has_key(test_name)
         missing_deps = false
