@@ -141,7 +141,8 @@ drivers_info = {
     'upeksonly': {},
     'upekts': {},
     'goodixmoc': {},
-    'goodixtls511': { 'helper': ['gnutls'], 'endian_dependent': true },
+    # Experimental. These devices use a publicly known TLS key.
+    'goodixtls511': { 'helper': ['gnutls'], 'endian_dependent': true, 'optional': true },
     'nb1010': {},
     'fpcmoc': {},
     'realtek': {},
@@ -169,7 +170,7 @@ foreach name, info : drivers_info
     endif
 endforeach
 
-all_drivers = default_drivers + virtual_drivers
+all_drivers = default_drivers + virtual_drivers + ['goodixtls511']
 
 if drivers == [ 'all' ]
     drivers = all_drivers
@@ -238,6 +239,7 @@ foreach i : driver_helpers
         libfprint_conf.set10('HAVE_PIXMAN', true)
         optional_deps += imaging_dep
     elif i == 'gnutls'
+        warning('Experimental goodixtls511 uses a publicly known PSK and cannot authenticate the sensor.')
         optional_deps += dependency('gnutls', version: '>= 3.6.0')
     elif i == 'openssl'
         openssl_dep = dependency('openssl', version: '>= 3.0', required: false)

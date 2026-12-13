@@ -45,7 +45,7 @@
 #include "fpi-log.h"
 #include "goodixtls.h"
 
-/* TLS 1.2, DHE-PSK only — matches GF511 firmware expectations */
+/* The sensor can negotiate TLS 1.2 with DHE-PSK or plain PSK. */
 #define GOODIX_TLS_PRIORITY "NORMAL:-VERS-ALL:+VERS-TLS1.2:-KX-ALL:+DHE-PSK:+PSK"
 
 /* Under FP_DEVICE_EMULATION: use PSK-only (no DHE) so that no ephemeral
