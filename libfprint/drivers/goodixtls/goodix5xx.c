@@ -37,7 +37,6 @@ typedef struct
   /* Enroll state */
   gint       enroll_stage;
   GPtrArray *enroll_data;          /* array of GBytes* (serialized descriptors) */
-  gboolean   last_scan;           /* TRUE on last enroll scan — skip FDT_UP wait */
 
   /* Task SSM (active enroll/verify/identify) */
   FpiSsm *task_ssm;
@@ -556,32 +555,8 @@ scan_run_state (FpiSsm *ssm, FpDevice *dev)
       break;
 
     case SCAN_STAGE_SWITCH_TO_FTD_UP:
-      {
-        FpiDeviceGoodixTls5xx *self = FPI_DEVICE_GOODIXTLS5XX (dev);
-        FpiDeviceGoodixTls5xxPrivate *priv =
-          fpi_device_goodixtls5xx_get_instance_private (self);
-
-        if (priv->last_scan)
-          {
-            /* Fire-and-forget: send FDT_UP but don't wait for the
-             * ACK/NOTIF. The original FpImageDevice driver's deactivation
-             * called goodix_reset_state() before the response arrived,
-             * then immediately started re-activation.  Reproduce that
-             * sequence so the pcap replay matches. */
-            FpiDeviceGoodixTls5xxClass *cls =
-              FPI_DEVICE_GOODIXTLS5XX_GET_CLASS (dev);
-            GoodixTls5xxMcuConfig cfg = cls->get_mcu_cfg ();
-            goodix_send_mcu_switch_to_fdt_up (dev, cfg.data, cfg.data_len,
-                                              cfg.free_fn, NULL, NULL);
-            goodix_reset_state (dev);
-            fpi_ssm_next_state (ssm);
-          }
-        else
-          {
-            send_switch_mode (dev, ssm, goodix_send_mcu_switch_to_fdt_up);
-          }
-        break;
-      }
+      send_switch_mode (dev, ssm, goodix_send_mcu_switch_to_fdt_up);
+      break;
 
     case SCAN_STAGE_SWITCH_TO_FTD_DONE:
       fpi_device_report_finger_status_changes (dev,
@@ -840,98 +815,44 @@ goodix_sigfm_build_print (FpDevice  *dev,
 }
 
 static FpiMatchResult
-goodix_sigfm_compare (FpDevice *dev,
-                      FpPrint  *enrolled,
-                      FpPrint  *probe,
-                      GError  **error)
+goodix_sigfm_compare (FpPrint      *enrolled,
+                      SigfmImgInfo *probe,
+                      GError      **error)
 {
-  g_autoptr(GVariant) enrolled_data = NULL;
-  g_autoptr(GVariant) probe_data = NULL;
-  GVariantIter probe_iter;
-  g_autoptr(GVariant) probe_entry = NULL;
-  gsize probe_len;
-  const guchar *probe_blob;
-  SigfmImgInfo *probe_info;
-  FpiMatchResult result = FPI_MATCH_FAIL;
+  g_autoptr(GVariant) data = NULL;
 
-  g_object_get (enrolled, "fpi-data", &enrolled_data, NULL);
-  g_object_get (probe, "fpi-data", &probe_data, NULL);
-
-  if (!enrolled_data || !probe_data ||
-      !g_variant_is_of_type (enrolled_data, G_VARIANT_TYPE ("aay")) ||
-      !g_variant_is_of_type (probe_data, G_VARIANT_TYPE ("aay")))
+  g_object_get (enrolled, "fpi-data", &data, NULL);
+  if (!data || !g_variant_is_of_type (data, G_VARIANT_TYPE ("aay")) ||
+      g_variant_n_children (data) == 0)
     {
       *error = fpi_device_error_new_msg (FP_DEVICE_ERROR_DATA_INVALID,
                                          "Invalid Goodix print data");
       return FPI_MATCH_ERROR;
     }
 
-  /* The probe should have at least one descriptor */
-  g_variant_iter_init (&probe_iter, probe_data);
-  probe_entry = g_variant_iter_next_value (&probe_iter);
-  if (!probe_entry)
+  for (gsize i = 0; i < g_variant_n_children (data); i++)
     {
-      *error = fpi_device_error_new_msg (FP_DEVICE_ERROR_DATA_INVALID,
-                                         "Probe print has no descriptors");
-      return FPI_MATCH_ERROR;
+      g_autoptr(GVariant) entry = g_variant_get_child_value (data, i);
+      gsize len;
+      const guchar *blob = g_variant_get_fixed_array (entry, &len, 1);
+      SigfmImgInfo *sample = len <= G_MAXINT ? sigfm_deserialize_binary (blob, len) : NULL;
+      gint score;
+
+      if (!sample)
+        {
+          *error = fpi_device_error_new_msg (FP_DEVICE_ERROR_DATA_INVALID,
+                                             "Invalid enrolled descriptor");
+          return FPI_MATCH_ERROR;
+        }
+
+      score = sigfm_match_score (sample, probe);
+      sigfm_free_info (sample);
+      fp_dbg ("sigfm score %d/%d", score, GOODIX_SIGFM_THRESHOLD);
+      if (score >= GOODIX_SIGFM_THRESHOLD)
+        return FPI_MATCH_SUCCESS;
     }
 
-  probe_blob = g_variant_get_fixed_array (probe_entry, &probe_len, 1);
-  probe_info = sigfm_deserialize_binary (probe_blob, probe_len);
-  if (!probe_info)
-    {
-      *error = fpi_device_error_new_msg (FP_DEVICE_ERROR_DATA_INVALID,
-                                         "Failed to deserialize probe");
-      return FPI_MATCH_ERROR;
-    }
-
-  /* Check against all enrolled descriptors */
-  {
-    GVariantIter enrolled_iter;
-    GVariant *entry;
-
-    g_variant_iter_init (&enrolled_iter, enrolled_data);
-    while ((entry = g_variant_iter_next_value (&enrolled_iter)) != NULL)
-      {
-        gsize elen;
-        const guchar *eblob = g_variant_get_fixed_array (entry, &elen, 1);
-        SigfmImgInfo *einfo = sigfm_deserialize_binary (eblob, elen);
-        gint score;
-
-        if (!einfo)
-          {
-            sigfm_free_info (probe_info);
-            g_variant_unref (entry);
-            *error = fpi_device_error_new_msg (FP_DEVICE_ERROR_DATA_INVALID,
-                                               "Failed to deserialize enrolled");
-            return FPI_MATCH_ERROR;
-          }
-
-        score = sigfm_match_score (einfo, probe_info);
-        sigfm_free_info (einfo);
-
-        if (score < 0)
-          {
-            sigfm_free_info (probe_info);
-            g_variant_unref (entry);
-            *error = fpi_device_error_new_msg (FP_DEVICE_ERROR_DATA_INVALID,
-                                               "Error in sigfm_match_score");
-            return FPI_MATCH_ERROR;
-          }
-
-        fp_dbg ("sigfm score %d/%d", score, GOODIX_SIGFM_THRESHOLD);
-        if (score >= GOODIX_SIGFM_THRESHOLD)
-          {
-            result = FPI_MATCH_SUCCESS;
-            g_variant_unref (entry);
-            break;
-          }
-        g_variant_unref (entry);
-      }
-  }
-
-  sigfm_free_info (probe_info);
-  return result;
+  return FPI_MATCH_FAIL;
 }
 
 /* ---- Enroll state machine ---- */
@@ -1013,19 +934,9 @@ enroll_run_state (FpiSsm *ssm, FpDevice *dev)
         fpi_device_enroll_progress (dev, priv->enroll_stage, print, NULL);
 
         if (priv->enroll_stage < fp_device_get_nr_enroll_stages (dev))
-          {
-            /* Mark the final iteration so the scan SSM can fire-and-forget
-             * the FDT_UP command instead of waiting for a response that
-             * will never arrive (the device is reset during deactivation
-             * before it can reply). */
-            if (priv->enroll_stage == fp_device_get_nr_enroll_stages (dev) - 1)
-              priv->last_scan = TRUE;
-            fpi_ssm_jump_to_state (ssm, ENROLL_SCAN);
-          }
+          fpi_ssm_jump_to_state (ssm, ENROLL_SCAN);
         else
-          {
-            fpi_ssm_next_state (ssm);
-          }
+          fpi_ssm_next_state (ssm);
         break;
       }
 
@@ -1083,7 +994,6 @@ dev_enroll (FpDevice *dev)
     fpi_device_goodixtls5xx_get_instance_private (self);
 
   priv->enroll_stage = 0;
-  priv->last_scan = FALSE;
   priv->enroll_data =
     g_ptr_array_new_with_free_func ((GDestroyNotify) g_bytes_unref);
 
@@ -1149,26 +1059,8 @@ verify_run_state (FpiSsm *ssm, FpDevice *dev)
             break;
           }
 
-        /* Build a temporary probe print from the single scan */
-        g_autoptr(FpPrint) probe_print = fp_print_new (dev);
-        {
-          int slen;
-          unsigned char *blob =
-            sigfm_serialize_binary (priv->last_sigfm_info, &slen);
-          g_autoptr(GBytes) bytes = g_bytes_new_take (blob, slen);
-          g_autoptr(GPtrArray) probe_data =
-            g_ptr_array_new_with_free_func ((GDestroyNotify) g_bytes_unref);
-          g_ptr_array_add (probe_data, g_bytes_ref (bytes));
-
-          GError *build_err = NULL;
-          if (!goodix_sigfm_build_print (dev, probe_print, probe_data,
-                                         &build_err))
-            {
-              fpi_ssm_mark_failed (ssm, build_err);
-              break;
-            }
-        }
-
+        /* A single scan is not an enrolled raw print. Report only the
+         * match result and keep the descriptor private to the matcher. */
         GError *cmp_err = NULL;
 
         if (fpi_device_get_current_action (dev) == FPI_DEVICE_ACTION_VERIFY)
@@ -1176,11 +1068,9 @@ verify_run_state (FpiSsm *ssm, FpDevice *dev)
             FpPrint *enrolled = NULL;
             fpi_device_get_verify_data (dev, &enrolled);
 
-            FpiMatchResult match = goodix_sigfm_compare (dev, enrolled,
-                                                         probe_print,
-                                                         &cmp_err);
-            fpi_device_verify_report (dev, match,
-                                      g_steal_pointer (&probe_print), cmp_err);
+            FpiMatchResult match = goodix_sigfm_compare (enrolled, priv->last_sigfm_info, &cmp_err);
+            if (!cmp_err)
+              fpi_device_verify_report (dev, match, NULL, NULL);
           }
         else
           {
@@ -1192,9 +1082,7 @@ verify_run_state (FpiSsm *ssm, FpDevice *dev)
             for (guint i = 0; i < gallery->len; i++)
               {
                 FpPrint *enrolled = g_ptr_array_index (gallery, i);
-                FpiMatchResult match = goodix_sigfm_compare (dev, enrolled,
-                                                             probe_print,
-                                                             &cmp_err);
+                FpiMatchResult match = goodix_sigfm_compare (enrolled, priv->last_sigfm_info, &cmp_err);
                 if (cmp_err)
                   break;
                 if (match == FPI_MATCH_SUCCESS)
@@ -1204,11 +1092,14 @@ verify_run_state (FpiSsm *ssm, FpDevice *dev)
                   }
               }
 
-            fpi_device_identify_report (dev, matching,
-                                        g_steal_pointer (&probe_print), cmp_err);
+            if (!cmp_err)
+              fpi_device_identify_report (dev, matching, NULL, NULL);
           }
 
-        fpi_ssm_next_state (ssm);
+        if (cmp_err)
+          fpi_ssm_mark_failed (ssm, cmp_err);
+        else
+          fpi_ssm_next_state (ssm);
         break;
       }
 
@@ -1256,7 +1147,6 @@ dev_verify_identify (FpDevice *dev)
   FpiDeviceGoodixTls5xxPrivate *priv =
     fpi_device_goodixtls5xx_get_instance_private (self);
 
-  priv->last_scan = FALSE;
 
   priv->task_ssm = fpi_ssm_new (dev, verify_run_state,
                                 VERIFY_NUM_STATES);

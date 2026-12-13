@@ -99,6 +99,7 @@ static void
 test_print_roundtrip (void)
 {
   guint8 pixels[64 * 80];
+
   g_autoptr(GRand) random = g_rand_new_with_seed (5130);
   SigfmImgInfo *original, *restored;
   g_autofree guint8 *blob = NULL;
