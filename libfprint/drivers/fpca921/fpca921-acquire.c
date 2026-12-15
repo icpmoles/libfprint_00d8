@@ -210,13 +210,11 @@ read_plaintext (AcquireState *state)
                                   &pixels) != A921_CAPTURE_DELIVER_IMAGE)
             {
               const uint8_t *expected_session = state->link->session;
+
               if (size >= A921_HEADER_SIZE + A921_SESSION_ID_SIZE)
                 fp_dbg ("A921 capture_image failed: size=%zu expected=%02x%02x%02x%02x got=%02x%02x%02x%02x",
-                        size,
-                        expected_session[0], expected_session[1],
-                        expected_session[2], expected_session[3],
-                        frame[A921_HEADER_SIZE], frame[A921_HEADER_SIZE + 1],
-                        frame[A921_HEADER_SIZE + 2], frame[A921_HEADER_SIZE + 3]);
+                        size, expected_session[0], expected_session[1], expected_session[2], expected_session[3],
+                        frame[A921_HEADER_SIZE], frame[A921_HEADER_SIZE + 1], frame[A921_HEADER_SIZE + 2], frame[A921_HEADER_SIZE + 3]);
               else
                 fp_dbg ("A921 capture_image failed: size=%zu", size);
               return FALSE;
