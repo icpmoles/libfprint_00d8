@@ -5,8 +5,6 @@
 #include "fpca921-acquire.h"
 #include "fpca921-session.h"
 
-#include <openssl/rand.h>
-
 #define FPI_TYPE_DEVICE_FPCA921 (fpi_device_fpca921_get_type ())
 G_DECLARE_FINAL_TYPE (FpiDeviceFpca921, fpi_device_fpca921, FPI, DEVICE_FPCA921, FpImageDevice)
 
@@ -29,6 +27,12 @@ struct _FpiDeviceFpca921
   gboolean        needs_reset;
   gboolean        action_error_reported;
 };
+
+/* Firmware 024.26.0.39 latches the 4-byte capture ID on the first ARM and
+ * echoes it across subsequent sessions (even across USB resets until suspend).
+ * Match the reference FPC host capture ID (0x0701100f LE); per-session
+ * freshness is enforced by the ephemeral 32-byte TLS-PSK key. */
+static const guint8 A921_CAPTURE_ID[A921_SESSION_ID_SIZE] = {0x0f, 0x10, 0x01, 0x07};
 
 G_DEFINE_TYPE (FpiDeviceFpca921, fpi_device_fpca921, FP_TYPE_IMAGE_DEVICE)
 
@@ -219,7 +223,6 @@ start_sample (FpiDeviceFpca921 *self)
   g_autoptr(GError) error = NULL;
   g_autoptr(GBytes) packet = NULL;
   struct a921_tls_psk psk = {0};
-  guint8 session[A921_SESSION_ID_SIZE];
 
   if (self->io_pending || self->power == SUSPENDING || self->power == SUSPENDED ||
       image_state (self) != FPI_IMAGE_DEVICE_STATE_AWAIT_FINGER_ON)
@@ -255,16 +258,12 @@ start_sample (FpiDeviceFpca921 *self)
     {
       error = fpi_device_error_new_msg (FP_DEVICE_ERROR_NOT_SUPPORTED, "Unsupported A921 USB revision");
     }
-  else if (RAND_bytes (session, sizeof session) != 1)
-    {
-      error = g_error_new_literal (G_IO_ERROR, G_IO_ERROR_FAILED, "Could not generate an A921 session ID");
-    }
   else if (a921_key_generate (&packet, &psk, &error))
     {
       self->io_pending = TRUE;
       self->session_started = TRUE;
       self->io_cancel = g_cancellable_new ();
-      a921_session_open_async (device, session, packet, &psk, 3000, self->io_cancel,
+      a921_session_open_async (device, A921_CAPTURE_ID, packet, &psk, 3000, self->io_cancel,
                                session_opened, NULL);
       a921_tls_psk_clear (&psk);
       return;
