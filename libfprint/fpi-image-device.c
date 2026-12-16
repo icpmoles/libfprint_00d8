@@ -21,6 +21,7 @@
 #include "fpi-log.h"
 
 #include "fp-image-device-private.h"
+#include "fpi-sigfm.h"
 #include "fp-image-device.h"
 
 /**
@@ -357,6 +358,163 @@ fpi_image_device_minutiae_detected (GObject *source_object, GAsyncResult *res, g
     }
 }
 
+typedef struct
+{
+  FpImage *image;
+  gboolean check_placement;
+} SigfmExtractData;
+
+static void
+sigfm_extract_data_free (SigfmExtractData *data)
+{
+  g_clear_object (&data->image);
+  g_free (data);
+}
+
+static void
+sigfm_extract_thread (GTask        *task,
+                      gpointer      source_object,
+                      gpointer      task_data,
+                      GCancellable *cancellable)
+{
+  SigfmExtractData *data = task_data;
+  FpImage *image = data->image;
+  gsize len = 0;
+  const guint8 *pixels = fp_image_get_data (image, &len);
+  gint width = fp_image_get_width (image);
+  gint height = fp_image_get_height (image);
+  FpiSigfmFrame *frame = NULL;
+
+  if (pixels && width > 0 && height > 0 && len >= (gsize) width * (gsize) height)
+    {
+      if (data->check_placement)
+        {
+          gfloat cov = 0.0f, cx = 0.0f;
+          gboolean ok = fpi_sigfm_check_placement (pixels, width, height, &cov, &cx);
+          g_debug ("SIGFM placement: coverage=%.0f%% center_x=%.2f", cov * 100.0f, cx);
+          if (!ok)
+            {
+              g_task_return_new_error (task, FP_DEVICE_RETRY, FP_DEVICE_RETRY_CENTER_FINGER,
+                                       "Finger coverage too low or off-center, please center your finger");
+              return;
+            }
+        }
+      frame = fpi_sigfm_extract (pixels, width, height);
+    }
+
+  if (!frame)
+    {
+      g_task_return_new_error (task, FP_DEVICE_RETRY, FP_DEVICE_RETRY_GENERAL,
+                               "Too few fingerprint features detected, please retry");
+      return;
+    }
+
+  g_task_return_pointer (task, frame, (GDestroyNotify) fpi_sigfm_frame_free);
+}
+
+static void
+fpi_image_device_sigfm_extracted (GObject *source_object, GAsyncResult *res, gpointer user_data)
+{
+  FpImageDevice *self = FP_IMAGE_DEVICE (source_object);
+  FpDevice *device = FP_DEVICE (self);
+  FpImageDevicePrivate *priv = fp_image_device_get_instance_private (self);
+  SigfmExtractData *data = g_task_get_task_data (G_TASK (res));
+
+  g_autoptr(FpImage) image = g_object_ref (data->image);
+  g_autoptr(FpPrint) print = NULL;
+  g_autoptr(FpiSigfmFrame) frame = NULL;
+  GError *error = NULL;
+  FpiDeviceAction action;
+
+  priv->minutiae_scan_active = FALSE;
+
+  frame = g_task_propagate_pointer (G_TASK (res), &error);
+  if (!frame)
+    {
+      if (g_error_matches (error, G_IO_ERROR, G_IO_ERROR_CANCELLED))
+        {
+          fp_image_device_maybe_complete_action (self, g_steal_pointer (&error));
+          fpi_image_device_deactivate (self, TRUE);
+          return;
+        }
+    }
+  else
+    {
+      print = fp_print_new (device);
+      fpi_print_set_type (print, FPI_PRINT_SIGFM);
+      if (!fpi_print_add_from_image (print, image, &error))
+        {
+          g_clear_object (&print);
+          if (error->domain != FP_DEVICE_RETRY)
+            {
+              fp_image_device_maybe_complete_action (self, g_steal_pointer (&error));
+              fpi_image_device_deactivate (self, TRUE);
+              return;
+            }
+        }
+    }
+
+  action = fpi_device_get_current_action (device);
+
+  if (action == FPI_DEVICE_ACTION_ENROLL)
+    {
+      FpPrint *enroll_print;
+      fpi_device_get_enroll_data (device, &enroll_print);
+
+      if (print && fpi_print_sigfm_is_duplicate (enroll_print, print, 22))
+        {
+          g_clear_object (&print);
+          error = fpi_device_retry_new_msg (FP_DEVICE_RETRY_CENTER_FINGER,
+                                            "Duplicate finger position, please shift your finger slightly");
+        }
+
+      if (print)
+        {
+          fpi_print_add_print (enroll_print, print);
+          priv->enroll_stage += 1;
+        }
+
+      fpi_device_enroll_progress (device, priv->enroll_stage,
+                                  g_steal_pointer (&print), error);
+
+      if (priv->enroll_stage == fp_device_get_nr_enroll_stages (device))
+        {
+          fp_image_device_maybe_complete_action (self, g_steal_pointer (&error));
+          fpi_image_device_deactivate (self, FALSE);
+        }
+      else
+        {
+          fp_image_device_enroll_maybe_await_finger_on (self);
+        }
+    }
+  else if (action == FPI_DEVICE_ACTION_IDENTIFY)
+    {
+      GPtrArray *templates;
+      FpPrint *result = NULL;
+
+      fpi_device_get_identify_data (device, &templates);
+      for (gint i = 0; !error && i < templates->len; i++)
+        {
+          FpPrint *template = g_ptr_array_index (templates, i);
+
+          if (fpi_print_sigfm_match (template, print, priv->sigfm_threshold, &error) == FPI_MATCH_SUCCESS)
+            {
+              result = template;
+              break;
+            }
+        }
+
+      if (!error || error->domain == FP_DEVICE_RETRY)
+        fpi_device_identify_report (device, result, g_steal_pointer (&print), g_steal_pointer (&error));
+
+      fp_image_device_maybe_complete_action (self, g_steal_pointer (&error));
+    }
+  else
+    {
+      g_assert_not_reached ();
+    }
+}
+
 /*********************************************************/
 /* Private API */
 
@@ -483,12 +641,27 @@ fpi_image_device_image_captured (FpImageDevice *self, FpImage *image)
 
   priv->minutiae_scan_active = TRUE;
 
-  /* XXX: We also detect minutiae in capture mode, we solely do this
-   *      to normalize the image which will happen as a by-product. */
-  fp_image_detect_minutiae (image,
-                            fpi_device_get_cancellable (FP_DEVICE (self)),
-                            fpi_image_device_minutiae_detected,
-                            self);
+  if (priv->sigfm_threshold > 0 && action != FPI_DEVICE_ACTION_CAPTURE)
+    {
+      g_autoptr(GTask) task = g_task_new (self,
+                                          fpi_device_get_cancellable (FP_DEVICE (self)),
+                                          fpi_image_device_sigfm_extracted,
+                                          NULL);
+      SigfmExtractData *data = g_new0 (SigfmExtractData, 1);
+      data->image = g_object_ref (image);
+      data->check_placement = (action == FPI_DEVICE_ACTION_ENROLL);
+      g_task_set_task_data (task, data, (GDestroyNotify) sigfm_extract_data_free);
+      g_task_run_in_thread (task, sigfm_extract_thread);
+    }
+  else
+    {
+      /* XXX: We also detect minutiae in capture mode, we solely do this
+       *      to normalize the image which will happen as a by-product. */
+      fp_image_detect_minutiae (image,
+                                fpi_device_get_cancellable (FP_DEVICE (self)),
+                                fpi_image_device_minutiae_detected,
+                                self);
+    }
 
   /* XXX: This is wrong if we add support for raw capture mode. */
   fp_image_device_change_state (self, FPI_IMAGE_DEVICE_STATE_AWAIT_FINGER_OFF);

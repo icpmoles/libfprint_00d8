@@ -125,6 +125,14 @@ test_valgrind:
       - _build/meson-logs/testlog-valgrind.txt
     expire_in: 1 week
 
+test_fpca921:
+  stage: test
+  extends:
+    - .standard_job
+  script:
+    - meson setup _build --werror -Ddrivers=fpca921,virtual_image
+    - meson test -C _build --print-errorlogs --no-stdsplit --timeout-multiplier 3
+
 test_asan:
   stage: test
   extends:

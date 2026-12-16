@@ -11,11 +11,13 @@ G_BEGIN_DECLS
  * @FPI_PRINT_UNDEFINED: Undefined type, this happens prior to enrollment
  * @FPI_PRINT_RAW: A raw print where the data is directly compared
  * @FPI_PRINT_NBIS: NBIS minutiae comparison
+ * @FPI_PRINT_SIGFM: SIGFM local-feature comparison
  */
 typedef enum {
   FPI_PRINT_UNDEFINED = 0,
   FPI_PRINT_RAW,
   FPI_PRINT_NBIS,
+  FPI_PRINT_SIGFM,
 } FpiPrintType;
 
 /**
@@ -49,6 +51,15 @@ FpiMatchResult fpi_print_bz3_match (FpPrint *print_template,
                                     FpPrint *print,
                                     gint     bz3_threshold,
                                     GError **error);
+
+FpiMatchResult fpi_print_sigfm_match (FpPrint *print_template,
+                                      FpPrint *print,
+                                      gint     sigfm_threshold,
+                                      GError **error);
+
+gboolean       fpi_print_sigfm_is_duplicate (FpPrint *print_template,
+                                             FpPrint *print,
+                                             gint     duplicate_threshold);
 
 /* Helpers to encode metadata into user ID strings. */
 gchar *  fpi_print_generate_user_id (FpPrint *print);

@@ -143,6 +143,7 @@ drivers_info = {
     'goodixmoc': {},
     'nb1010': {},
     'fpcmoc': {},
+    'fpca921': { 'helper': ['openssl'], 'optional': true },
     'realtek': {},
     'focaltech_moc': {},
     'mafpmoc': {},
